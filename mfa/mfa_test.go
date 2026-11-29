@@ -1,0 +1,115 @@
+package mfa_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"testing"
+	"time"
+
+	authkit "github.com/andywang2011/go-auth-kit"
+	"github.com/andywang2011/go-auth-kit/mfa"
+	"github.com/andywang2011/go-auth-kit/store/memstore"
+	"github.com/andywang2011/go-crypto/field"
+	"github.com/pquerna/otp/totp"
+)
+
+func testCipher(t *testing.T) mfa.Cipher {
+	t.Helper()
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i + 1)
+	}
+	c, err := field.New(field.Config{
+		Keys:          map[string][]byte{"v1": key},
+		ActiveKey:     "v1",
+		BlindIndexKey: key,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestSetupEnableVerifyTicket(t *testing.T) {
+	kv := memstore.NewKV()
+	db := memstore.NewStore()
+	p := authkit.AdminPolicy().MFA
+	tickets := &mfa.KVTicketStore{KV: kv, Prefix: "pro:admin:"}
+	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), tickets, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "pro:admin:")
+	ctx := context.Background()
+
+	url, secret, err := svc.Setup(ctx, "admin", 1, "alice")
+	if err != nil || secret == "" || url == "" {
+		t.Fatalf("setup: url=%q secret=%q err=%v", url, secret, err)
+	}
+	// secret_enc must decrypt
+	row, _ := db.GetMFATOTP(ctx, "admin", 1)
+	plain, err := testCipher(t).Decrypt(row.SecretEnc)
+	if err != nil || string(plain) != secret {
+		t.Fatalf("decrypt: %s err=%v", plain, err)
+	}
+
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovery, err := svc.Enable(ctx, "admin", 1, code)
+	if err != nil || len(recovery) != 10 {
+		t.Fatalf("enable: %v %v", recovery, err)
+	}
+
+	need, err := svc.NeedsSetup(ctx, "admin", 1)
+	if err != nil || need {
+		t.Fatalf("needs setup after enable: %v %v", need, err)
+	}
+
+	ticket, err := svc.IssueTicket(ctx, "admin", 1)
+	if err != nil || ticket == "" {
+		t.Fatal(err)
+	}
+	badTicket := ticket
+	_, _, err = svc.VerifyTicket(ctx, badTicket, "000000")
+	if authkit.CodeOf(err) != authkit.CodeMFAInvalid {
+		t.Fatalf("bad code: %v", err)
+	}
+	// ticket must still exist (verify_first)
+	if p2, _ := tickets.Get(ctx, badTicket); p2 == nil {
+		t.Fatal("failed verify must not burn ticket")
+	}
+	code, _ = totp.GenerateCode(secret, time.Now())
+	st, sid, err := svc.VerifyTicket(ctx, ticket, code)
+	if err != nil || st != "admin" || sid != 1 {
+		t.Fatalf("verify ticket: %s %d %v", st, sid, err)
+	}
+	if p2, _ := tickets.Get(ctx, ticket); p2 != nil {
+		t.Fatal("ticket should be consumed")
+	}
+
+	// recovery codes are hashed only
+	ok, _ := db.ConsumeRecovery(ctx, "admin", 1, sha256hex(recovery[0]))
+	if !ok {
+		t.Fatal("recovery hash stored")
+	}
+}
+
+func sha256hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func TestEnforceToggle(t *testing.T) {
+	kv := memstore.NewKV()
+	db := memstore.NewStore()
+	p := authkit.MemberPolicy().MFA
+	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv}, testCipher(t), mfa.StaticPolicy{EnforceAlways: false}, kv, "pro:web:")
+	need, err := svc.NeedsSetup(context.Background(), "member", 1)
+	if err != nil || need {
+		t.Fatalf("member default no enforce: %v %v", need, err)
+	}
+	svc2 := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv}, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "pro:web:")
+	need, err = svc2.NeedsSetup(context.Background(), "member", 1)
+	if err != nil || !need {
+		t.Fatalf("enforce on: %v %v", need, err)
+	}
+}

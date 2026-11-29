@@ -244,6 +244,20 @@ func (s *Store) InvalidateRecoveryCodes(_ context.Context, subjectType string, s
 	return nil
 }
 
+// ConsumeRecovery marks a matching unused code as used.
+func (s *Store) ConsumeRecovery(_ context.Context, subjectType string, subjectID int64, codeHash string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for _, row := range s.recovery {
+		if row.SubjectType == subjectType && row.SubjectID == subjectID && row.CodeHash == codeHash && row.UsedAt == nil {
+			row.UsedAt = &now
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // AppendLoginEvent appends an audit event.
 func (s *Store) AppendLoginEvent(_ context.Context, row *entity.LoginEvent) error {
 	s.mu.Lock()
