@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/alicebob/miniredis/v2 v2.40.0
-	github.com/andywang2011/go-crypto v0.2.0
+	github.com/andywang2011/go-crypto v0.1.0
 	github.com/andywang2011/go-oidc v0.3.0
 	github.com/pquerna/otp v1.5.0
 	github.com/redis/go-redis/v9 v9.23.0
@@ -25,7 +25,3 @@ require (
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 )
-
-replace github.com/andywang2011/go-crypto => ../go-crypto
-
-replace github.com/andywang2011/go-oidc => ../go-oidc
