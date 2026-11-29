@@ -140,6 +140,7 @@ type MFAPolicy struct {
 	Issuer                      string
 	RecoveryCodeCount           int
 	TicketTTL                   time.Duration
+	TicketMaxFails              int
 	TicketConsume               TicketConsumeOrder
 	InvalidateRecoveryOnEnable  bool
 	FailClosedMissingTicket     bool
@@ -223,6 +224,7 @@ func AdminPolicy() Policy {
 			Issuer:                     "admin",
 			RecoveryCodeCount:          10,
 			TicketTTL:                  5 * time.Minute,
+			TicketMaxFails:             5,
 			TicketConsume:              TicketVerifyFirst,
 			InvalidateRecoveryOnEnable: true,
 			FailClosedMissingTicket:    true,
@@ -291,6 +293,7 @@ func MemberPolicy() Policy {
 			Issuer:                     "app",
 			RecoveryCodeCount:          10,
 			TicketTTL:                  5 * time.Minute,
+			TicketMaxFails:             5,
 			TicketConsume:              TicketVerifyFirst,
 			InvalidateRecoveryOnEnable: true,
 			FailClosedMissingTicket:    true,

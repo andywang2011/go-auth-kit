@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"sync"
 	"testing"
 	"time"
 
@@ -111,5 +112,98 @@ func TestEnforceToggle(t *testing.T) {
 	need, err = svc2.NeedsSetup(context.Background(), "member", 1)
 	if err != nil || !need {
 		t.Fatalf("enforce on: %v %v", need, err)
+	}
+}
+
+func TestVerifyRejectsSameStepTOTPReuse(t *testing.T) {
+	kv := memstore.NewKV()
+	db := memstore.NewStore()
+	p := authkit.AdminPolicy().MFA
+	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv, Prefix: "pro:admin:"}, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "pro:admin:")
+	ctx := context.Background()
+
+	_, secret, err := svc.Setup(ctx, "admin", 2, "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Verify(ctx, "admin", 2, code); err != nil {
+		t.Fatalf("first verify: %v", err)
+	}
+	if err := svc.Verify(ctx, "admin", 2, code); authkit.CodeOf(err) != authkit.CodeMFAInvalid {
+		t.Fatalf("second verify should be rejected, got %v", err)
+	}
+}
+
+func TestVerifyTicketBurnsAfterMaxFailures(t *testing.T) {
+	kv := memstore.NewKV()
+	db := memstore.NewStore()
+	p := authkit.AdminPolicy().MFA
+	p.TicketMaxFails = 3
+	tickets := &mfa.KVTicketStore{KV: kv, Prefix: "pro:admin:"}
+	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), tickets, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "pro:admin:")
+	ctx := context.Background()
+
+	_, secret, err := svc.Setup(ctx, "admin", 3, "carol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Enable(ctx, "admin", 3, code); err != nil {
+		t.Fatal(err)
+	}
+	ticket, err := svc.IssueTicket(ctx, "admin", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		_, _, err = svc.VerifyTicket(ctx, ticket, "000000")
+		if authkit.CodeOf(err) != authkit.CodeMFAInvalid {
+			t.Fatalf("attempt %d: %v", i+1, err)
+		}
+	}
+	if payload, _ := tickets.Get(ctx, ticket); payload != nil {
+		t.Fatal("ticket should be burned after max failures")
+	}
+	_, _, err = svc.VerifyTicket(ctx, ticket, code)
+	if authkit.CodeOf(err) != authkit.CodeMFAInvalid {
+		t.Fatalf("burned ticket should stay invalid, got %v", err)
+	}
+}
+
+func TestTicketConsumeIsAtomic(t *testing.T) {
+	kv := memstore.NewKV()
+	store := &mfa.KVTicketStore{KV: kv, Prefix: "pro:admin:"}
+	ctx := context.Background()
+	ticket, err := store.Issue(ctx, "admin", 9, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	results := make(chan bool, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p, err := store.Consume(ctx, ticket)
+			results <- err == nil && p != nil
+		}()
+	}
+	wg.Wait()
+	close(results)
+	var wins int
+	for ok := range results {
+		if ok {
+			wins++
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("wins=%d", wins)
 	}
 }

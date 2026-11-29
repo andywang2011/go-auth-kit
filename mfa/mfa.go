@@ -34,6 +34,9 @@ func New(policy authkit.MFAPolicy, totpStore TotpStore, codes RecoveryStore, tic
 	if policy.RecoveryCodeCount <= 0 {
 		policy.RecoveryCodeCount = 10
 	}
+	if policy.TicketMaxFails <= 0 {
+		policy.TicketMaxFails = 5
+	}
 	if policy.TicketConsume == "" {
 		policy.TicketConsume = authkit.TicketVerifyFirst
 	}
@@ -53,6 +56,14 @@ func hashCode(code string) string {
 
 func (s *Service) attemptKey(subjectType string, subjectID int64) string {
 	return fmt.Sprintf("%smfa_fail:%s:%d", s.prefix, subjectType, subjectID)
+}
+
+func (s *Service) ticketFailKey(ticket string) string {
+	return fmt.Sprintf("%smfa_ticket_fail:%s", s.prefix, ticket)
+}
+
+func (s *Service) usedStepKey(subjectType string, subjectID int64, step int64) string {
+	return fmt.Sprintf("%smfa_totp_used:%s:%d:%d", s.prefix, subjectType, subjectID, step)
 }
 
 // Setup generates a TOTP secret (encrypted). Does not enable until Enable.
@@ -146,7 +157,23 @@ func (s *Service) verifyTOTP(ctx context.Context, subjectType string, subjectID 
 	if err != nil {
 		return false, authkit.WrapError(authkit.CodeInternal, "decrypt secret", err)
 	}
-	return totp.Validate(strings.TrimSpace(code), string(plain)), nil
+	trimmed := strings.TrimSpace(code)
+	now := time.Now()
+	for _, offset := range []time.Duration{-30 * time.Second, 0, 30 * time.Second} {
+		stepTime := now.Add(offset)
+		want, err := totp.GenerateCode(string(plain), stepTime)
+		if err != nil {
+			return false, authkit.WrapError(authkit.CodeInternal, "totp generate", err)
+		}
+		if want != trimmed {
+			continue
+		}
+		if err := s.markTOTPUsed(ctx, subjectType, subjectID, stepTime.Unix()/30); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 // Verify checks TOTP or recovery code for an already-authenticated subject.
@@ -172,7 +199,9 @@ func (s *Service) Verify(ctx context.Context, subjectType string, subjectID int6
 			return nil
 		}
 	}
-	_ = s.recordBrute(ctx, subjectType, subjectID)
+	if err := s.recordBrute(ctx, subjectType, subjectID); err != nil {
+		return err
+	}
 	return authkit.NewError(authkit.CodeMFAInvalid, "invalid mfa")
 }
 
@@ -206,6 +235,9 @@ func (s *Service) VerifyTicket(ctx context.Context, ticket, code string) (subjec
 		return "", 0, authkit.NewError(authkit.CodeMFAInvalid, "ticket missing")
 	}
 	if err := s.Verify(ctx, payload.SubjectType, payload.SubjectID, code); err != nil {
+		if authkit.CodeOf(err) == authkit.CodeMFAInvalid || authkit.CodeOf(err) == authkit.CodeAccountLocked {
+			_, _ = s.RecordTicketFailure(ctx, ticket)
+		}
 		return "", 0, err
 	}
 	if s.policy.TicketConsume != authkit.TicketConsumeFirst {
@@ -214,6 +246,24 @@ func (s *Service) VerifyTicket(ctx context.Context, ticket, code string) (subjec
 		}
 	}
 	return payload.SubjectType, payload.SubjectID, nil
+}
+
+// RecordTicketFailure increments the MFA ticket failure counter and burns the ticket at the limit.
+func (s *Service) RecordTicketFailure(ctx context.Context, ticket string) (bool, error) {
+	if s.kv == nil || ticket == "" {
+		return false, nil
+	}
+	n, err := s.kv.IncrWithTTL(ctx, s.ticketFailKey(ticket), s.policy.TicketTTL)
+	if err != nil {
+		return false, authkit.WrapError(authkit.CodeBusy, "record mfa ticket failure", err)
+	}
+	if n < int64(s.policy.TicketMaxFails) {
+		return false, nil
+	}
+	if s.tickets != nil {
+		_, _ = s.tickets.Consume(ctx, ticket)
+	}
+	return true, nil
 }
 
 // NeedsSetup reports Enforce && no enabled TOTP.
@@ -234,7 +284,10 @@ func (s *Service) checkBrute(ctx context.Context, subjectType string, subjectID 
 		return nil
 	}
 	v, err := s.kv.Get(ctx, s.attemptKey(subjectType, subjectID))
-	if err != nil || len(v) == 0 {
+	if err != nil {
+		return authkit.WrapError(authkit.CodeBusy, "read mfa attempts", err)
+	}
+	if len(v) == 0 {
 		return nil
 	}
 	// lock key style: if value is "lock" treat as locked — use same key with high count
@@ -251,7 +304,10 @@ func (s *Service) recordBrute(ctx context.Context, subjectType string, subjectID
 		return nil
 	}
 	_, err := s.kv.IncrWithTTL(ctx, s.attemptKey(subjectType, subjectID), 15*time.Minute)
-	return err
+	if err != nil {
+		return authkit.WrapError(authkit.CodeBusy, "record mfa attempt", err)
+	}
+	return nil
 }
 
 func (s *Service) clearBrute(ctx context.Context, subjectType string, subjectID int64) {
@@ -259,4 +315,18 @@ func (s *Service) clearBrute(ctx context.Context, subjectType string, subjectID 
 		return
 	}
 	_ = s.kv.Del(ctx, s.attemptKey(subjectType, subjectID))
+}
+
+func (s *Service) markTOTPUsed(ctx context.Context, subjectType string, subjectID int64, step int64) error {
+	if s.kv == nil {
+		return nil
+	}
+	ok, err := s.kv.SetNX(ctx, s.usedStepKey(subjectType, subjectID, step), []byte("1"), 90*time.Second)
+	if err != nil {
+		return authkit.WrapError(authkit.CodeBusy, "record totp replay guard", err)
+	}
+	if !ok {
+		return authkit.NewError(authkit.CodeMFAInvalid, "totp code reused")
+	}
+	return nil
 }
