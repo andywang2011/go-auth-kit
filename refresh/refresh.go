@@ -1,0 +1,235 @@
+package refresh
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"strconv"
+	"sync"
+	"time"
+
+	authkit "github.com/andywang2011/go-auth-kit"
+	"github.com/andywang2011/go-auth-kit/entity"
+	"github.com/andywang2011/go-auth-kit/session"
+)
+
+// SubjectChecker revalidates account status on refresh (optional).
+type SubjectChecker interface {
+	IsActive(ctx context.Context, subjectType string, subjectID int64) (bool, error)
+}
+
+// TokenPair is returned after issue/refresh.
+type TokenPair struct {
+	AccessToken  string
+	RefreshToken string
+	ExpiresIn    int64
+}
+
+// Service rotates refresh tokens with reuse detection.
+type Service struct {
+	store    Store
+	sessions *session.Service
+	policy   authkit.SessionPolicy
+	clock    authkit.Clock
+	log      authkit.Logger
+	check    SubjectChecker
+	mu       sync.Mutex
+}
+
+// New constructs a refresh Service.
+func New(store Store, sessions *session.Service, policy authkit.SessionPolicy, clock authkit.Clock, log authkit.Logger, check SubjectChecker) *Service {
+	if clock == nil {
+		clock = authkit.SystemClock{}
+	}
+	if log == nil {
+		log = authkit.NopLogger{}
+	}
+	if policy.RefreshTTL <= 0 {
+		policy.RefreshTTL = 30 * 24 * time.Hour
+	}
+	if policy.RefreshTokenBytes <= 0 {
+		policy.RefreshTokenBytes = 64
+	}
+	return &Service{store: store, sessions: sessions, policy: policy, clock: clock, log: log, check: check}
+}
+
+func hashToken(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
+}
+
+func newRaw(n int) (raw, hash string, err error) {
+	b := make([]byte, n)
+	if _, err = rand.Read(b); err != nil {
+		return "", "", err
+	}
+	raw = hex.EncodeToString(b)
+	if len(raw) > n {
+		raw = raw[:n]
+	}
+	return raw, hashToken(raw), nil
+}
+
+func familyOf(row *entity.RefreshToken) string {
+	if row.FamilyID != "" {
+		return row.FamilyID
+	}
+	return strconv.FormatInt(row.ID, 10)
+}
+
+// Issue creates an access session and optional refresh token.
+func (s *Service) Issue(ctx context.Context, data session.Data, withRefresh bool, device, ip, ua string) (*TokenPair, error) {
+	access, err := s.sessions.Issue(ctx, data)
+	if err != nil {
+		return nil, err
+	}
+	pair := &TokenPair{AccessToken: access, ExpiresIn: s.sessions.AccessTTLSeconds()}
+	if !withRefresh || s.store == nil {
+		return pair, nil
+	}
+	raw, hash, err := newRaw(s.policy.RefreshTokenBytes)
+	if err != nil {
+		return nil, authkit.WrapError(authkit.CodeInternal, "generate refresh", err)
+	}
+	family := hash[:16]
+	row := &entity.RefreshToken{
+		TokenHash:   hash,
+		FamilyID:    family,
+		SubjectType: data.SubjectType,
+		SubjectID:   data.SubjectID,
+		Device:      device,
+		IP:          ip,
+		UserAgent:   ua,
+		ExpiresAt:   s.clock.Now().Add(s.policy.RefreshTTL),
+	}
+	if _, err := s.store.Create(ctx, row); err != nil {
+		return nil, err
+	}
+	pair.RefreshToken = raw
+	return pair, nil
+}
+
+// Refresh rotates a refresh token and issues a new access session.
+func (s *Service) Refresh(ctx context.Context, rawRefresh, device, ip, ua string, newSession session.Data) (*TokenPair, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.store == nil {
+		return nil, authkit.NewError(authkit.CodeRefreshInvalid, "refresh store missing")
+	}
+	hash := hashToken(rawRefresh)
+	row, err := s.store.GetByHash(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil || row.ID == 0 {
+		return nil, authkit.NewError(authkit.CodeRefreshInvalid, "unknown refresh")
+	}
+	now := s.clock.Now()
+	if row.ExpiresAt.Before(now) {
+		return nil, authkit.NewError(authkit.CodeRefreshInvalid, "expired")
+	}
+	if row.RevokedAt != nil {
+		if s.policy.ReuseDetection && row.ReplacedBy != nil {
+			return nil, s.handleReuse(ctx, row, ip, ua)
+		}
+		return nil, authkit.NewError(authkit.CodeRefreshInvalid, "revoked")
+	}
+	if s.policy.RevalidateSubjectOnRefresh && s.check != nil {
+		ok, err := s.check.IsActive(ctx, row.SubjectType, row.SubjectID)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			_ = s.store.RevokeAllForSubject(ctx, row.SubjectType, row.SubjectID, now)
+			if s.sessions != nil {
+				_ = s.sessions.RevokeAll(ctx, row.SubjectType, row.SubjectID)
+			}
+			return nil, authkit.NewError(authkit.CodeTokenExpired, "subject inactive")
+		}
+	}
+
+	newTok, newHash, err := newRaw(s.policy.RefreshTokenBytes)
+	if err != nil {
+		return nil, authkit.WrapError(authkit.CodeInternal, "generate refresh", err)
+	}
+	family := familyOf(row)
+	newRow := &entity.RefreshToken{
+		TokenHash:   newHash,
+		FamilyID:    family,
+		SubjectType: row.SubjectType,
+		SubjectID:   row.SubjectID,
+		Device:      device,
+		IP:          ip,
+		UserAgent:   ua,
+		ExpiresAt:   row.ExpiresAt,
+	}
+	newID, err := s.store.Create(ctx, newRow)
+	if err != nil {
+		return nil, err
+	}
+	affected, err := s.store.RevokeIfActive(ctx, row.ID, now, &newID)
+	if err != nil {
+		return nil, err
+	}
+	if affected != 1 {
+		_, _ = s.store.RevokeIfActive(ctx, newID, now, nil)
+		return nil, s.handleReuse(ctx, row, ip, ua)
+	}
+
+	newSession.SubjectType = row.SubjectType
+	newSession.SubjectID = row.SubjectID
+	access, err := s.sessions.Issue(ctx, newSession)
+	if err != nil {
+		return nil, err
+	}
+	return &TokenPair{
+		AccessToken:  access,
+		RefreshToken: newTok,
+		ExpiresIn:    s.sessions.AccessTTLSeconds(),
+	}, nil
+}
+
+func (s *Service) handleReuse(ctx context.Context, row *entity.RefreshToken, ip, ua string) error {
+	family := familyOf(row)
+	now := s.clock.Now()
+	_ = s.store.RevokeFamily(ctx, family, now)
+	if s.sessions != nil {
+		_ = s.sessions.RevokeAll(ctx, row.SubjectType, row.SubjectID)
+	}
+	s.log.Warn("refresh token reuse detected",
+		"subject_type", row.SubjectType,
+		"subject_id", row.SubjectID,
+		"family_id", family,
+		"ip", ip,
+		"ua", ua,
+	)
+	return authkit.NewError(authkit.CodeRefreshInvalid, "refresh reuse")
+}
+
+// Logout deletes access and optionally revokes all refresh tokens.
+func (s *Service) Logout(ctx context.Context, subjectType, accessToken string, subjectID int64) error {
+	if s.sessions != nil && accessToken != "" {
+		_ = s.sessions.Delete(ctx, subjectType, accessToken)
+	}
+	if s.policy.RevokeRefreshOnLogout && s.store != nil && subjectID != 0 {
+		return s.store.RevokeAllForSubject(ctx, subjectType, subjectID, s.clock.Now())
+	}
+	return nil
+}
+
+// RevokeAll clears access + refresh for a subject (password change / disable).
+func (s *Service) RevokeAll(ctx context.Context, subjectType string, subjectID int64) error {
+	var first error
+	if s.sessions != nil {
+		if err := s.sessions.RevokeAll(ctx, subjectType, subjectID); err != nil {
+			first = err
+		}
+	}
+	if s.policy.RevokeRefreshOnPasswordChange && s.store != nil {
+		if err := s.store.RevokeAllForSubject(ctx, subjectType, subjectID, s.clock.Now()); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}

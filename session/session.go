@@ -1,0 +1,181 @@
+package session
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"time"
+
+	authkit "github.com/andywang2011/go-auth-kit"
+)
+
+// Data is the opaque session payload stored as JSON.
+type Data struct {
+	SubjectType string         `json:"subject_type"`
+	SubjectID   int64          `json:"subject_id"`
+	LastActive  time.Time      `json:"last_active"`
+	Profile     map[string]any `json:"profile,omitempty"`
+}
+
+// Service stores access sessions in KV.
+type Service struct {
+	kv     authkit.KV
+	policy authkit.SessionPolicy
+	clock  authkit.Clock
+	log    authkit.Logger
+}
+
+// New constructs a session Service.
+func New(kv authkit.KV, policy authkit.SessionPolicy, clock authkit.Clock, log authkit.Logger) *Service {
+	if clock == nil {
+		clock = authkit.SystemClock{}
+	}
+	if log == nil {
+		log = authkit.NopLogger{}
+	}
+	if policy.KeyPrefix == "" {
+		policy.KeyPrefix = "pro:web:"
+	}
+	if policy.AccessTTL <= 0 {
+		policy.AccessTTL = time.Hour
+	}
+	if policy.AccessTokenBytes <= 0 {
+		policy.AccessTokenBytes = 50
+	}
+	if policy.IndexFailureMode == "" {
+		policy.IndexFailureMode = authkit.IndexBestEffort
+	}
+	return &Service{kv: kv, policy: policy, clock: clock, log: log}
+}
+
+func randomToken(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b)[:n], nil
+}
+
+// Save stores a session under sha256(token) and indexes it in a ZSET.
+func (s *Service) Save(ctx context.Context, rawToken string, data Data, ttl time.Duration) error {
+	if ttl <= 0 {
+		ttl = s.policy.AccessTTL
+	}
+	if data.LastActive.IsZero() {
+		data.LastActive = s.clock.Now()
+	}
+	b, err := json.Marshal(data)
+	if err != nil {
+		return authkit.WrapError(authkit.CodeInternal, "marshal session", err)
+	}
+	th := HashToken(rawToken)
+	key := tokenKey(s.policy.KeyPrefix, data.SubjectType, th)
+	if err := s.kv.Set(ctx, key, b, ttl); err != nil {
+		return err
+	}
+	if data.SubjectID == 0 {
+		return nil
+	}
+	idx := indexKey(s.policy.KeyPrefix, data.SubjectType, data.SubjectID)
+	exp := float64(s.clock.Now().Add(ttl).Unix())
+	_ = s.kv.ZRemRangeByScore(ctx, idx, 0, float64(s.clock.Now().Unix()))
+	if err := s.kv.ZAdd(ctx, idx, exp, th); err != nil {
+		s.log.Warn("session index zadd failed", "err", err, "subject_id", data.SubjectID)
+		if s.policy.IndexFailureMode == authkit.IndexFail {
+			return err
+		}
+		return nil
+	}
+	_ = s.kv.Expire(ctx, idx, ttl+24*time.Hour)
+	return nil
+}
+
+// Issue creates a new access token and saves the session.
+func (s *Service) Issue(ctx context.Context, data Data) (rawToken string, err error) {
+	rawToken, err = randomToken(s.policy.AccessTokenBytes)
+	if err != nil {
+		return "", authkit.WrapError(authkit.CodeInternal, "generate access token", err)
+	}
+	if err := s.Save(ctx, rawToken, data, s.policy.AccessTTL); err != nil {
+		return "", err
+	}
+	return rawToken, nil
+}
+
+// Get loads a session by raw access token.
+func (s *Service) Get(ctx context.Context, subjectType, rawToken string) (*Data, error) {
+	th := HashToken(rawToken)
+	raw, err := s.kv.Get(ctx, tokenKey(s.policy.KeyPrefix, subjectType, th))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var data Data
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, authkit.WrapError(authkit.CodeInternal, "unmarshal session", err)
+	}
+	if s.policy.IdleTimeout > 0 {
+		if s.clock.Now().Sub(data.LastActive) > s.policy.IdleTimeout {
+			_ = s.Delete(ctx, subjectType, rawToken)
+			return nil, authkit.NewError(authkit.CodeTokenExpired, "idle timeout")
+		}
+	}
+	return &data, nil
+}
+
+// Touch updates last_active at most once per minute.
+func (s *Service) Touch(ctx context.Context, subjectType, rawToken string, data *Data) error {
+	if data == nil {
+		return nil
+	}
+	now := s.clock.Now()
+	if now.Sub(data.LastActive) < time.Minute {
+		return nil
+	}
+	data.LastActive = now
+	return s.Save(ctx, rawToken, *data, s.policy.AccessTTL)
+}
+
+// Delete removes one access session.
+func (s *Service) Delete(ctx context.Context, subjectType, rawToken string) error {
+	th := HashToken(rawToken)
+	key := tokenKey(s.policy.KeyPrefix, subjectType, th)
+	raw, _ := s.kv.Get(ctx, key)
+	_ = s.kv.Del(ctx, key)
+	if len(raw) == 0 {
+		return nil
+	}
+	var data Data
+	if err := json.Unmarshal(raw, &data); err == nil && data.SubjectID != 0 {
+		_ = s.kv.ZRem(ctx, indexKey(s.policy.KeyPrefix, data.SubjectType, data.SubjectID), th)
+	}
+	return nil
+}
+
+// ListTokenHashes returns active token hashes for a subject (ZSET members).
+func (s *Service) ListTokenHashes(ctx context.Context, subjectType string, subjectID int64) ([]string, error) {
+	idx := indexKey(s.policy.KeyPrefix, subjectType, subjectID)
+	_ = s.kv.ZRemRangeByScore(ctx, idx, 0, float64(s.clock.Now().Unix()))
+	return s.kv.ZRangeByScore(ctx, idx, float64(s.clock.Now().Unix()), 1e18)
+}
+
+// RevokeAll deletes all access sessions for a subject.
+func (s *Service) RevokeAll(ctx context.Context, subjectType string, subjectID int64) error {
+	hashes, err := s.ListTokenHashes(ctx, subjectType, subjectID)
+	if err != nil {
+		return err
+	}
+	for _, th := range hashes {
+		_ = s.kv.Del(ctx, tokenKey(s.policy.KeyPrefix, subjectType, th))
+		_ = s.kv.ZRem(ctx, indexKey(s.policy.KeyPrefix, subjectType, subjectID), th)
+	}
+	return nil
+}
+
+// AccessTTLSeconds returns ExpiresIn for token pairs.
+func (s *Service) AccessTTLSeconds() int64 {
+	return int64(s.policy.AccessTTL.Seconds())
+}
