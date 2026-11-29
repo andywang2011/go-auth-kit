@@ -1,0 +1,130 @@
+package password
+
+import (
+	"context"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	authkit "github.com/andywang2011/go-auth-kit"
+	"github.com/andywang2011/go-crypto/pwhash"
+)
+
+// Service validates and hashes passwords according to Policy.Password.
+type Service struct {
+	policy authkit.PasswordPolicy
+	clock  authkit.Clock
+}
+
+// New constructs a password Service.
+func New(policy authkit.PasswordPolicy, clock authkit.Clock) *Service {
+	if clock == nil {
+		clock = authkit.SystemClock{}
+	}
+	if policy.MinLen <= 0 {
+		policy.MinLen = 8
+	}
+	if policy.MaxLen <= 0 {
+		policy.MaxLen = 64
+	}
+	return &Service{policy: policy, clock: clock}
+}
+
+// ValidateLength checks MinLen/MaxLen rune bounds.
+func (s *Service) ValidateLength(pw string) bool {
+	n := utf8.RuneCountInString(pw)
+	return n >= s.policy.MinLen && n <= s.policy.MaxLen
+}
+
+// ValidateNew rejects weak passwords before hashing.
+func (s *Service) ValidateNew(pw string) error {
+	if !s.ValidateLength(pw) {
+		return authkit.NewError(authkit.CodePasswordWeak, "password length out of range")
+	}
+	return nil
+}
+
+// Hash returns an argon2id PHC string.
+func (s *Service) Hash(ctx context.Context, pw string) (string, error) {
+	if err := s.ValidateNew(pw); err != nil {
+		return "", err
+	}
+	h, err := pwhash.HashContext(ctx, pw)
+	if err != nil {
+		if err == pwhash.ErrBusy {
+			return "", authkit.WrapError(authkit.CodeBusy, "password hash busy", err)
+		}
+		return "", authkit.WrapError(authkit.CodeInternal, "hash failed", err)
+	}
+	return h, nil
+}
+
+// VerifyResult is the outcome of Verify.
+type VerifyResult struct {
+	OK           bool
+	NeedsUpgrade bool
+}
+
+// Verify checks password against stored hash (argon2id or legacy sha256).
+func (s *Service) Verify(ctx context.Context, pw, encoded, legacySalt string) (VerifyResult, error) {
+	if s.policy.RejectEmptyHash && strings.TrimSpace(encoded) == "" {
+		return VerifyResult{}, authkit.NewError(authkit.CodeEmptyPasswordHash, "empty password hash")
+	}
+	ok, needsUpgrade, err := pwhash.VerifyContext(ctx, pw, encoded, legacySalt)
+	if err != nil {
+		if err == pwhash.ErrBusy {
+			return VerifyResult{}, authkit.WrapError(authkit.CodeBusy, "password verify busy", err)
+		}
+		if err == pwhash.ErrParamsTooLarge {
+			return VerifyResult{}, authkit.WrapError(authkit.CodeInternal, "unsafe hash params", err)
+		}
+		return VerifyResult{}, authkit.WrapError(authkit.CodeInternal, "verify failed", err)
+	}
+	return VerifyResult{OK: ok, NeedsUpgrade: needsUpgrade}, nil
+}
+
+// CheckExpired returns CodePasswordExpired when EnforcePasswordExpire and expireAt is past.
+func (s *Service) CheckExpired(expireAt *time.Time) error {
+	if !s.policy.EnforcePasswordExpire || expireAt == nil || expireAt.IsZero() {
+		return nil
+	}
+	if !expireAt.After(s.clock.Now()) {
+		return authkit.NewError(authkit.CodePasswordExpired, "password expired")
+	}
+	return nil
+}
+
+// MaybeUpgrade returns a new hash when UpgradeHashOnLogin and NeedsUpgrade.
+// It does not re-apply length policy: the password already verified successfully.
+func (s *Service) MaybeUpgrade(ctx context.Context, pw string, vr VerifyResult) (newHash string, upgraded bool, err error) {
+	if !s.policy.UpgradeHashOnLogin || !vr.OK || !vr.NeedsUpgrade {
+		return "", false, nil
+	}
+	h, err := pwhash.HashContext(ctx, pw)
+	if err != nil {
+		if err == pwhash.ErrBusy {
+			return "", false, authkit.WrapError(authkit.CodeBusy, "password hash busy", err)
+		}
+		return "", false, authkit.WrapError(authkit.CodeInternal, "hash failed", err)
+	}
+	return h, true, nil
+}
+
+// FlowEnabled reports whether a named flow is enabled in Policy.
+func (s *Service) FlowEnabled(name string) bool {
+	for _, f := range s.policy.Flows {
+		if f == name {
+			return true
+		}
+	}
+	return false
+}
+
+// ExpireAtFromNow returns Now+ExpireDays when ExpireDays > 0.
+func (s *Service) ExpireAtFromNow() *time.Time {
+	if s.policy.ExpireDays <= 0 {
+		return nil
+	}
+	t := s.clock.Now().Add(time.Duration(s.policy.ExpireDays) * 24 * time.Hour)
+	return &t
+}

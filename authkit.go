@@ -2,7 +2,8 @@ package authkit
 
 import "fmt"
 
-// Kit is the facade returned by New. Capability packages are attached in L5+.
+// Kit is the facade returned by New. Callers compose capability packages
+// (password, lockout, captcha, session, …) using Deps and Policy.
 type Kit struct {
 	Deps   Deps
 	Policy Policy

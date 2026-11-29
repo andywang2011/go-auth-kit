@@ -1,0 +1,135 @@
+package lockout
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"time"
+
+	authkit "github.com/andywang2011/go-auth-kit"
+)
+
+// Service implements failure-based captcha gating and temporary locks.
+type Service struct {
+	kv          authkit.KV
+	policy      authkit.LockoutPolicy
+	captcha     authkit.CaptchaPolicy
+	afterFails  int
+}
+
+// New constructs a lockout Service.
+func New(kv authkit.KV, lock authkit.LockoutPolicy, captcha authkit.CaptchaPolicy) *Service {
+	if lock.MaxFails <= 0 {
+		lock.MaxFails = 5
+	}
+	if lock.LockDuration <= 0 {
+		lock.LockDuration = 15 * time.Minute
+	}
+	if lock.RedisDegrade == "" {
+		lock.RedisDegrade = authkit.RedisDegradeCaptchaOnly
+	}
+	if lock.KeyPrefix == "" {
+		lock.KeyPrefix = "pro:web:"
+	}
+	after := captcha.AfterFails
+	if after <= 0 {
+		after = 3
+	}
+	return &Service{kv: kv, policy: lock, captcha: captcha, afterFails: after}
+}
+
+func (s *Service) failKey(subject, identifier string) string {
+	return fmt.Sprintf("%sfail:%s:%s", s.policy.KeyPrefix, subject, identifier)
+}
+
+func (s *Service) lockKey(subject, identifier string) string {
+	return fmt.Sprintf("%slock:%s:%s", s.policy.KeyPrefix, subject, identifier)
+}
+
+func (s *Service) ipFailKey(subject, identifier, ip string) string {
+	return fmt.Sprintf("%sfail:%s:%s:%s", s.policy.KeyPrefix, subject, identifier, ip)
+}
+
+// IsLocked reports whether subject+identifier is locked.
+func (s *Service) IsLocked(ctx context.Context, subject, identifier string) (bool, error) {
+	if s.kv == nil {
+		return false, nil
+	}
+	v, err := s.kv.Get(ctx, s.lockKey(subject, identifier))
+	if err != nil {
+		return false, err
+	}
+	return len(v) > 0, nil
+}
+
+// FailCount returns the current failure count.
+func (s *Service) FailCount(ctx context.Context, subject, identifier string) (int, error) {
+	if s.kv == nil {
+		return 0, nil
+	}
+	v, err := s.kv.Get(ctx, s.failKey(subject, identifier))
+	if err != nil {
+		return 0, err
+	}
+	if len(v) == 0 {
+		return 0, nil
+	}
+	n, convErr := strconv.Atoi(string(v))
+	if convErr != nil {
+		return 0, nil
+	}
+	return n, nil
+}
+
+// RecordFailure increments counters atomically (IncrWithTTL) and locks at MaxFails.
+// When Policy.ByIP and ip is non-empty, also increments account+IP dimension.
+func (s *Service) RecordFailure(ctx context.Context, subject, identifier, ip string) error {
+	if s.kv == nil {
+		return nil
+	}
+	window := s.policy.LockDuration
+	n, err := s.kv.IncrWithTTL(ctx, s.failKey(subject, identifier), window)
+	if err != nil {
+		return err
+	}
+	if s.policy.ByIP && ip != "" {
+		if _, err := s.kv.IncrWithTTL(ctx, s.ipFailKey(subject, identifier, ip), window); err != nil {
+			return err
+		}
+	}
+	if int(n) >= s.policy.MaxFails {
+		return s.kv.Set(ctx, s.lockKey(subject, identifier), []byte("1"), window)
+	}
+	return nil
+}
+
+// Clear removes fail counters and lock keys.
+func (s *Service) Clear(ctx context.Context, subject, identifier, ip string) error {
+	if s.kv == nil {
+		return nil
+	}
+	keys := []string{s.failKey(subject, identifier), s.lockKey(subject, identifier)}
+	if s.policy.ByIP && ip != "" {
+		keys = append(keys, s.ipFailKey(subject, identifier, ip))
+	}
+	return s.kv.Del(ctx, keys...)
+}
+
+// RequiresCaptcha reports whether captcha is required before the next attempt.
+func (s *Service) RequiresCaptcha(ctx context.Context, subject, identifier string) (bool, error) {
+	if s.captcha.Mode == authkit.CaptchaAlways {
+		return true, nil
+	}
+	if s.kv == nil {
+		return false, nil
+	}
+	n, err := s.FailCount(ctx, subject, identifier)
+	if err != nil {
+		if s.policy.RedisDegrade == authkit.RedisDegradeCaptchaOnly ||
+			s.policy.RedisDegrade == authkit.RedisDegradeFailClosed {
+			return true, err
+		}
+		return true, err
+	}
+	return n >= s.afterFails, nil
+}

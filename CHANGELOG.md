@@ -13,3 +13,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `entity/` for auth_* tables (including `family_id` on refresh_token)
 - `store/memstore` KV (TTL/NX/ZSET/IncrWithTTL) and table store
 - Architecture test: core packages must not import gorm/redis/gin
+- `password` (pwhash + expire/upgrade), `lockout` (atomic IncrWithTTL), `captcha` gate
+
