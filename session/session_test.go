@@ -15,6 +15,26 @@ type fixedClock struct{ t time.Time }
 
 func (c *fixedClock) Now() time.Time { return c.t }
 
+type failKV struct {
+	*memstore.KV
+	zaddErr error
+	setErr  error
+}
+
+func (kv *failKV) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	if kv.setErr != nil {
+		return kv.setErr
+	}
+	return kv.KV.Set(ctx, key, value, ttl)
+}
+
+func (kv *failKV) ZAdd(ctx context.Context, key string, score float64, member string) error {
+	if kv.zaddErr != nil {
+		return kv.zaddErr
+	}
+	return kv.KV.ZAdd(ctx, key, score, member)
+}
+
 func TestSaveUsesHashedKeyAndZSET(t *testing.T) {
 	kv := memstore.NewKV()
 	p := authkit.MemberPolicy().Session
@@ -58,10 +78,69 @@ func TestIdleTimeout(t *testing.T) {
 }
 
 func TestIndexBestEffort(t *testing.T) {
-	// memstore always succeeds; policy default is best_effort — covered by Issue success.
-	p := authkit.AdminPolicy().Session
+	p := authkit.MemberPolicy().Session
 	if p.IndexFailureMode != authkit.IndexBestEffort {
 		t.Fatal(p.IndexFailureMode)
+	}
+}
+
+func TestAdminPolicyUsesIndexFail(t *testing.T) {
+	p := authkit.AdminPolicy().Session
+	if p.IndexFailureMode != authkit.IndexFail {
+		t.Fatal(p.IndexFailureMode)
+	}
+}
+
+func TestSaveFailModeDoesNotWriteTokenWhenIndexFails(t *testing.T) {
+	ctx := context.Background()
+	kv := &failKV{KV: memstore.NewKV(), zaddErr: context.DeadlineExceeded}
+	p := authkit.AdminPolicy().Session
+	svc := session.New(kv, p, nil, nil)
+
+	err := svc.Save(ctx, "token-1", session.Data{SubjectType: "admin", SubjectID: 9}, time.Hour)
+	if err == nil {
+		t.Fatal("expected zadd error")
+	}
+	got, err := svc.Get(ctx, "admin", "token-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != nil {
+		t.Fatalf("unexpected session: %+v", got)
+	}
+}
+
+func TestSaveBestEffortWritesTokenWhenIndexFails(t *testing.T) {
+	ctx := context.Background()
+	kv := &failKV{KV: memstore.NewKV(), zaddErr: context.DeadlineExceeded}
+	p := authkit.MemberPolicy().Session
+	svc := session.New(kv, p, nil, nil)
+
+	if err := svc.Save(ctx, "token-2", session.Data{SubjectType: "member", SubjectID: 10}, time.Hour); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	got, err := svc.Get(ctx, "member", "token-2")
+	if err != nil || got == nil || got.SubjectID != 10 {
+		t.Fatalf("get: %+v err=%v", got, err)
+	}
+}
+
+func TestSaveRollsBackIndexWhenTokenWriteFails(t *testing.T) {
+	ctx := context.Background()
+	kv := &failKV{KV: memstore.NewKV(), setErr: context.DeadlineExceeded}
+	p := authkit.AdminPolicy().Session
+	svc := session.New(kv, p, nil, nil)
+
+	err := svc.Save(ctx, "token-3", session.Data{SubjectType: "admin", SubjectID: 11}, time.Hour)
+	if err == nil {
+		t.Fatal("expected set error")
+	}
+	hashes, err := svc.ListTokenHashes(ctx, "admin", 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hashes) != 0 {
+		t.Fatalf("unexpected hashes: %v", hashes)
 	}
 }
 

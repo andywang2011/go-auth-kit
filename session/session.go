@@ -71,11 +71,8 @@ func (s *Service) Save(ctx context.Context, rawToken string, data Data, ttl time
 	}
 	th := HashToken(rawToken)
 	key := tokenKey(s.policy.KeyPrefix, data.SubjectType, th)
-	if err := s.kv.Set(ctx, key, b, ttl); err != nil {
-		return err
-	}
 	if data.SubjectID == 0 {
-		return nil
+		return s.kv.Set(ctx, key, b, ttl)
 	}
 	idx := indexKey(s.policy.KeyPrefix, data.SubjectType, data.SubjectID)
 	exp := float64(s.clock.Now().Add(ttl).Unix())
@@ -85,7 +82,11 @@ func (s *Service) Save(ctx context.Context, rawToken string, data Data, ttl time
 		if s.policy.IndexFailureMode == authkit.IndexFail {
 			return err
 		}
-		return nil
+		return s.kv.Set(ctx, key, b, ttl)
+	}
+	if err := s.kv.Set(ctx, key, b, ttl); err != nil {
+		_ = s.kv.ZRem(ctx, idx, th)
+		return err
 	}
 	_ = s.kv.Expire(ctx, idx, ttl+24*time.Hour)
 	return nil

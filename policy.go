@@ -203,7 +203,7 @@ func AdminPolicy() Policy {
 			RevokeRefreshOnPasswordChange: true,
 			RevalidateSubjectOnRefresh:    true,
 			ReloadProfileOnRefresh:        true,
-			IndexFailureMode:              IndexBestEffort,
+			IndexFailureMode:              IndexFail,
 			ReuseDetection:                true,
 			KeyPrefix:                     "pro:admin:",
 			AllowBodyRefresh:              false,
