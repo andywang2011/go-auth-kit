@@ -14,4 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `store/memstore` KV (TTL/NX/ZSET/IncrWithTTL) and table store
 - Architecture test: core packages must not import gorm/redis/gin
 - `password` (pwhash + expire/upgrade), `lockout` (atomic IncrWithTTL), `captcha` gate
+- `session` (sha256 keys, ZSET index, idle timeout, cookie attrs), `refresh` (family reuse detection)
+- `mfa` (TOTP field-encrypted secrets, recovery hashes, verify_first tickets)
+- `websign` v2 HMAC + nonce + legacy gate
+- `store/gormstore`, `store/redisstore`, append-only `migrations/`
+- `federated` orchestration (Authorize/Callback/Native/BindConfirm/Unbind)
 

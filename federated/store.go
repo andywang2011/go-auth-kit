@@ -1,0 +1,50 @@
+package federated
+
+import (
+	"context"
+	"time"
+
+	"github.com/andywang2011/go-auth-kit/entity"
+)
+
+// StatePayload is stored for OAuth/SSO round-trips.
+type StatePayload struct {
+	Provider     string `json:"provider"`
+	Nonce        string `json:"nonce"`
+	CodeVerifier string `json:"code_verifier"`
+	RedirectURI  string `json:"redirect_uri"`
+	Intent       string `json:"intent"` // login | bind
+	SubjectType  string `json:"subject_type"`
+	SubjectID    int64  `json:"subject_id"` // set for bind intent
+}
+
+// StateStore persists one-time OAuth state.
+type StateStore interface {
+	Put(ctx context.Context, state string, p StatePayload, ttl time.Duration) error
+	Take(ctx context.Context, state string) (*StatePayload, error) // get+delete
+}
+
+// BindTicket is issued when email collision requires ownership proof.
+type BindTicket struct {
+	Provider    string `json:"provider"`
+	ProviderSub string `json:"provider_sub"`
+	Email       string `json:"email"`
+	ProfileJSON string `json:"profile_json"`
+	SubjectType string `json:"subject_type"`
+}
+
+// BindTicketStore stores bind confirmation tickets.
+type BindTicketStore interface {
+	Put(ctx context.Context, ticket string, t BindTicket, ttl time.Duration) error
+	Take(ctx context.Context, ticket string) (*BindTicket, error)
+}
+
+// IdentityStore persists auth_identity rows.
+type IdentityStore interface {
+	Create(ctx context.Context, row *entity.Identity) (int64, error)
+	GetByProviderSub(ctx context.Context, subjectType, provider, providerSub string) (*entity.Identity, error)
+	GetByLinkKey(ctx context.Context, subjectType, family, linkKey string) (*entity.Identity, error)
+	ListBySubject(ctx context.Context, subjectType string, subjectID int64) ([]*entity.Identity, error)
+	Delete(ctx context.Context, id int64) error
+	CountLoginMethods(ctx context.Context, subjectType string, subjectID int64) (int, error)
+}

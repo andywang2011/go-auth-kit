@@ -18,6 +18,7 @@ func TestCorePackagesDoNotImportInfra(t *testing.T) {
 		"github.com/andywang2011/go-auth-kit/refresh",
 		"github.com/andywang2011/go-auth-kit/mfa",
 		"github.com/andywang2011/go-auth-kit/websign",
+		"github.com/andywang2011/go-auth-kit/federated",
 	}
 	forbidden := []string{
 		"gorm.io/gorm",
