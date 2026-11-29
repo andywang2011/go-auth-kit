@@ -17,5 +17,5 @@ func tokenKey(prefix, subjectType, tokenHash string) string {
 }
 
 func indexKey(prefix, subjectType string, subjectID int64) string {
-	return fmt.Sprintf("%ssessions:%s:%d", prefix, subjectType, subjectID)
+	return fmt.Sprintf("%ssession_zidx:%s:%d", prefix, subjectType, subjectID)
 }

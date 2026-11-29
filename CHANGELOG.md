@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Admin session policy now fails closed on session index write errors.
 - Session writes now update the subject index before storing the token payload, and roll back the index when the token write fails.
 - Session payloads now retain `family_id`, member logout revokes only the current refresh family by default, and `LogoutAll` explicitly revokes every device.
+- Session indexes now use the `session_zidx` key name, with an opt-in one-access-TTL legacy read/delete window for old raw-token keys.
 
 ## [0.1.0] - 2026-11-29
 

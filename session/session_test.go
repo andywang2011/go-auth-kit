@@ -21,6 +21,36 @@ type failKV struct {
 	setErr  error
 }
 
+type legacyStore struct {
+	data       *session.Data
+	getCalls   int
+	deleteCall string
+	revokeAll  int64
+	err        error
+}
+
+func (l *legacyStore) Get(_ context.Context, _, _ string) (*session.Data, error) {
+	l.getCalls++
+	if l.err != nil {
+		return nil, l.err
+	}
+	if l.data == nil {
+		return nil, nil
+	}
+	cp := *l.data
+	return &cp, nil
+}
+
+func (l *legacyStore) Delete(_ context.Context, _, rawToken string) error {
+	l.deleteCall = rawToken
+	return l.err
+}
+
+func (l *legacyStore) RevokeAll(_ context.Context, _ string, subjectID int64) error {
+	l.revokeAll = subjectID
+	return l.err
+}
+
 func (kv *failKV) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	if kv.setErr != nil {
 		return kv.setErr
@@ -153,5 +183,52 @@ func TestRefreshCookie(t *testing.T) {
 	attrs.Apply(w)
 	if c := w.Result().Cookies(); len(c) != 1 || c[0].Name != "admin_refresh" {
 		t.Fatalf("%v", c)
+	}
+}
+
+func TestGetFallsBackToLegacyWithinWindow(t *testing.T) {
+	clock := &fixedClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	legacy := &legacyStore{data: &session.Data{SubjectType: "member", SubjectID: 3}}
+	svc := session.New(memstore.NewKV(), authkit.MemberPolicy().Session, clock, nil, session.WithLegacy(legacy, clock.t.Add(time.Hour)))
+
+	got, err := svc.Get(context.Background(), "member", "legacy-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.SubjectID != 3 || !got.Legacy {
+		t.Fatalf("legacy get = %+v", got)
+	}
+}
+
+func TestGetSkipsLegacyAfterWindow(t *testing.T) {
+	clock := &fixedClock{t: time.Date(2026, 1, 1, 2, 0, 0, 0, time.UTC)}
+	legacy := &legacyStore{data: &session.Data{SubjectType: "member", SubjectID: 3}}
+	svc := session.New(memstore.NewKV(), authkit.MemberPolicy().Session, clock, nil, session.WithLegacy(legacy, clock.t.Add(-time.Minute)))
+
+	got, err := svc.Get(context.Background(), "member", "legacy-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != nil || legacy.getCalls != 0 {
+		t.Fatalf("got=%+v legacy_calls=%d", got, legacy.getCalls)
+	}
+}
+
+func TestDeleteAndRevokeAllCallLegacyStore(t *testing.T) {
+	clock := &fixedClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	legacy := &legacyStore{}
+	svc := session.New(memstore.NewKV(), authkit.MemberPolicy().Session, clock, nil, session.WithLegacy(legacy, clock.t.Add(time.Hour)))
+
+	if err := svc.Delete(context.Background(), "member", "legacy-token"); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.deleteCall != "legacy-token" {
+		t.Fatalf("deleteCall=%s", legacy.deleteCall)
+	}
+	if err := svc.RevokeAll(context.Background(), "member", 8); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.revokeAll != 8 {
+		t.Fatalf("revokeAll=%d", legacy.revokeAll)
 	}
 }
