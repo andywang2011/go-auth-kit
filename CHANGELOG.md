@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Skeleton: Policy presets (Admin/Member), Code/Error, Deps, Kit facade
+- `entity/` for auth_* tables (including `family_id` on refresh_token)
+- `store/memstore` KV (TTL/NX/ZSET/IncrWithTTL) and table store
+- Architecture test: core packages must not import gorm/redis/gin
