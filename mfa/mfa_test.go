@@ -78,7 +78,7 @@ func TestSetupEnableVerifyTicket(t *testing.T) {
 	if p2, _ := tickets.Get(ctx, badTicket); p2 == nil {
 		t.Fatal("failed verify must not burn ticket")
 	}
-	code, _ = totp.GenerateCode(secret, time.Now())
+	code = waitNextCode(t, secret, code)
 	st, sid, err := svc.VerifyTicket(ctx, ticket, code)
 	if err != nil || st != "admin" || sid != 1 {
 		t.Fatalf("verify ticket: %s %d %v", st, sid, err)
@@ -97,6 +97,20 @@ func TestSetupEnableVerifyTicket(t *testing.T) {
 func sha256hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])
+}
+
+func waitNextCode(t *testing.T, secret, current string) string {
+	t.Helper()
+	deadline := time.Now().Add(35 * time.Second)
+	for time.Now().Before(deadline) {
+		code, err := totp.GenerateCode(secret, time.Now())
+		if err == nil && code != current {
+			return code
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for next totp step")
+	return ""
 }
 
 func TestEnforceToggle(t *testing.T) {
