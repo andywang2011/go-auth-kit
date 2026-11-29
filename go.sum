@@ -1,5 +1,9 @@
 github.com/alicebob/miniredis/v2 v2.40.0 h1:6IgTQbvm2JiMYZ8yur/acNJzVjtSOWCelxXbk/LUBXc=
 github.com/alicebob/miniredis/v2 v2.40.0/go.mod h1:TcL7YfarKPGDAthEtl5NBeHZfeUQj6OXMm/+iu5cLMM=
+github.com/andywang2011/go-crypto v0.2.0 h1:2qdPnhYxphg8jo8sPL+NLLqUC6pM0Y7ozhmZCbSaoF4=
+github.com/andywang2011/go-crypto v0.2.0/go.mod h1:b202R61P2alNJPHCsshikUmfZlXAqiDG6Bunfp2oCW8=
+github.com/andywang2011/go-oidc v0.3.0 h1:AaVIZqNj2XBHZyhVSTLaCTv6Cw+Rf4lFtvgaxsqXjmA=
+github.com/andywang2011/go-oidc v0.3.0/go.mod h1:Op0Nr68FSOJGJIyUqOkSbmc0PLibdjwSY9n1XdCnTpM=
 github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc h1:biVzkmvwrH8WK8raXaxBx6fRVTlJILwEwQGL1I/ByEI=
 github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc/go.mod h1:paBWMcWSl3LHKBqUq+rly7CNSldXjb2rDl3JlRe0mD8=
 github.com/bsm/ginkgo/v2 v2.12.0 h1:Ny8MWAHyOepLGlLKYmXG4IEkioBysk6GpaRTLC8zwWs=
