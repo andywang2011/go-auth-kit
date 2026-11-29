@@ -14,6 +14,7 @@ import (
 type Data struct {
 	SubjectType string         `json:"subject_type"`
 	SubjectID   int64          `json:"subject_id"`
+	FamilyID    string         `json:"family_id,omitempty"`
 	LastActive  time.Time      `json:"last_active"`
 	Profile     map[string]any `json:"profile,omitempty"`
 }
@@ -137,6 +138,19 @@ func (s *Service) Touch(ctx context.Context, subjectType, rawToken string, data 
 		return nil
 	}
 	data.LastActive = now
+	return s.Save(ctx, rawToken, *data, s.policy.AccessTTL)
+}
+
+// UpdateProfile rewrites the session profile while preserving identity fields.
+func (s *Service) UpdateProfile(ctx context.Context, subjectType, rawToken string, profile map[string]any) error {
+	data, err := s.Get(ctx, subjectType, rawToken)
+	if err != nil {
+		return err
+	}
+	if data == nil {
+		return authkit.ErrNotFound
+	}
+	data.Profile = profile
 	return s.Save(ctx, rawToken, *data, s.policy.AccessTTL)
 }
 

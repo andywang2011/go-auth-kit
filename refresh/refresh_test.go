@@ -20,19 +20,18 @@ func (a activeCheck) IsActive(context.Context, string, int64) (bool, error) {
 	return a.active, nil
 }
 
-func newSvc(t *testing.T, check refresh.SubjectChecker) (*refresh.Service, *memstore.Store) {
+func newSvc(t *testing.T, policy authkit.SessionPolicy, check refresh.SubjectChecker) (*refresh.Service, *memstore.Store, *memstore.KV) {
 	t.Helper()
 	kv := memstore.NewKV()
 	db := memstore.NewStore()
-	p := authkit.AdminPolicy().Session
-	p.ReuseDetection = true
-	sess := session.New(kv, p, nil, nil)
-	svc := refresh.New(refresh.NewMemStore(db), sess, p, nil, nil, check)
-	return svc, db
+	policy.ReuseDetection = true
+	sess := session.New(kv, policy, nil, nil)
+	svc := refresh.New(refresh.NewMemStore(db), sess, policy, nil, nil, check)
+	return svc, db, kv
 }
 
 func TestNormalRotate(t *testing.T) {
-	svc, _ := newSvc(t, activeCheck{true})
+	svc, _, _ := newSvc(t, authkit.AdminPolicy().Session, activeCheck{true})
 	ctx := context.Background()
 	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 1}, true, "d", "ip", "ua")
 	if err != nil || pair.RefreshToken == "" {
@@ -49,7 +48,7 @@ func TestNormalRotate(t *testing.T) {
 }
 
 func TestReuseRevokesFamily(t *testing.T) {
-	svc, _ := newSvc(t, activeCheck{true})
+	svc, _, _ := newSvc(t, authkit.AdminPolicy().Session, activeCheck{true})
 	ctx := context.Background()
 	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 2}, true, "", "", "")
 	if err != nil {
@@ -94,7 +93,7 @@ func TestExpired(t *testing.T) {
 }
 
 func TestDisabledSubject(t *testing.T) {
-	svc, _ := newSvc(t, activeCheck{false})
+	svc, _, _ := newSvc(t, authkit.AdminPolicy().Session, activeCheck{false})
 	ctx := context.Background()
 	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 9}, true, "", "", "")
 	if err != nil {
@@ -107,7 +106,7 @@ func TestDisabledSubject(t *testing.T) {
 }
 
 func TestConcurrentRefreshOneWins(t *testing.T) {
-	svc, _ := newSvc(t, activeCheck{true})
+	svc, _, _ := newSvc(t, authkit.AdminPolicy().Session, activeCheck{true})
 	ctx := context.Background()
 	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 4}, true, "", "", "")
 	if err != nil {
@@ -131,7 +130,7 @@ func TestConcurrentRefreshOneWins(t *testing.T) {
 }
 
 func TestLogoutRevokesRefresh(t *testing.T) {
-	svc, db := newSvc(t, activeCheck{true})
+	svc, db, _ := newSvc(t, authkit.AdminPolicy().Session, activeCheck{true})
 	ctx := context.Background()
 	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 5}, true, "", "", "")
 	if err != nil {
@@ -143,5 +142,59 @@ func TestLogoutRevokesRefresh(t *testing.T) {
 	row, _ := db.GetRefreshByHash(ctx, session.HashToken(pair.RefreshToken))
 	if row == nil || row.RevokedAt == nil {
 		t.Fatal("refresh should be revoked on logout")
+	}
+}
+
+func TestMemberLogoutRevokesOnlyCurrentFamily(t *testing.T) {
+	p := authkit.MemberPolicy().Session
+	svc, db, _ := newSvc(t, p, activeCheck{true})
+	ctx := context.Background()
+
+	first, err := svc.Issue(ctx, session.Data{SubjectType: "member", SubjectID: 15}, true, "device-1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.Issue(ctx, session.Data{SubjectType: "member", SubjectID: 15}, true, "device-2", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.Logout(ctx, "member", first.AccessToken, 15); err != nil {
+		t.Fatal(err)
+	}
+	firstRow, _ := db.GetRefreshByHash(ctx, session.HashToken(first.RefreshToken))
+	secondRow, _ := db.GetRefreshByHash(ctx, session.HashToken(second.RefreshToken))
+	if firstRow == nil || firstRow.RevokedAt == nil {
+		t.Fatal("current family should be revoked")
+	}
+	if secondRow == nil || secondRow.RevokedAt != nil {
+		t.Fatal("other device should remain active")
+	}
+	if _, err := svc.Refresh(ctx, second.RefreshToken, "device-2", "", "", session.Data{}); err != nil {
+		t.Fatalf("other device should still refresh: %v", err)
+	}
+}
+
+func TestLogoutAllRevokesEveryFamily(t *testing.T) {
+	p := authkit.MemberPolicy().Session
+	svc, db, _ := newSvc(t, p, activeCheck{true})
+	ctx := context.Background()
+
+	first, err := svc.Issue(ctx, session.Data{SubjectType: "member", SubjectID: 16}, true, "device-1", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.Issue(ctx, session.Data{SubjectType: "member", SubjectID: 16}, true, "device-2", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.LogoutAll(ctx, "member", 16); err != nil {
+		t.Fatal(err)
+	}
+	firstRow, _ := db.GetRefreshByHash(ctx, session.HashToken(first.RefreshToken))
+	secondRow, _ := db.GetRefreshByHash(ctx, session.HashToken(second.RefreshToken))
+	if firstRow == nil || firstRow.RevokedAt == nil || secondRow == nil || secondRow.RevokedAt == nil {
+		t.Fatal("all refresh tokens should be revoked")
 	}
 }

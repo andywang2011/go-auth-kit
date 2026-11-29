@@ -80,6 +80,15 @@ func familyOf(row *entity.RefreshToken) string {
 
 // Issue creates an access session and optional refresh token.
 func (s *Service) Issue(ctx context.Context, data session.Data, withRefresh bool, device, ip, ua string) (*TokenPair, error) {
+	family := ""
+	if withRefresh && s.store != nil {
+		_, hash, err := newRaw(s.policy.RefreshTokenBytes)
+		if err != nil {
+			return nil, authkit.WrapError(authkit.CodeInternal, "generate refresh", err)
+		}
+		family = hash[:16]
+		data.FamilyID = family
+	}
 	access, err := s.sessions.Issue(ctx, data)
 	if err != nil {
 		return nil, err
@@ -92,7 +101,9 @@ func (s *Service) Issue(ctx context.Context, data session.Data, withRefresh bool
 	if err != nil {
 		return nil, authkit.WrapError(authkit.CodeInternal, "generate refresh", err)
 	}
-	family := hash[:16]
+	if family == "" {
+		family = hash[:16]
+	}
 	row := &entity.RefreshToken{
 		TokenHash:   hash,
 		FamilyID:    family,
@@ -104,6 +115,9 @@ func (s *Service) Issue(ctx context.Context, data session.Data, withRefresh bool
 		ExpiresAt:   s.clock.Now().Add(s.policy.RefreshTTL),
 	}
 	if _, err := s.store.Create(ctx, row); err != nil {
+		if s.sessions != nil {
+			_ = s.sessions.Delete(ctx, data.SubjectType, access)
+		}
 		return nil, err
 	}
 	pair.RefreshToken = raw
@@ -179,6 +193,7 @@ func (s *Service) Refresh(ctx context.Context, rawRefresh, device, ip, ua string
 
 	newSession.SubjectType = row.SubjectType
 	newSession.SubjectID = row.SubjectID
+	newSession.FamilyID = family
 	access, err := s.sessions.Issue(ctx, newSession)
 	if err != nil {
 		return nil, err
@@ -209,13 +224,37 @@ func (s *Service) handleReuse(ctx context.Context, row *entity.RefreshToken, ip,
 
 // Logout deletes access and optionally revokes all refresh tokens.
 func (s *Service) Logout(ctx context.Context, subjectType, accessToken string, subjectID int64) error {
+	var sess *session.Data
 	if s.sessions != nil && accessToken != "" {
+		sess, _ = s.sessions.Get(ctx, subjectType, accessToken)
+		if sess != nil && subjectID == 0 {
+			subjectID = sess.SubjectID
+		}
 		_ = s.sessions.Delete(ctx, subjectType, accessToken)
 	}
-	if s.policy.RevokeRefreshOnLogout && s.store != nil && subjectID != 0 {
-		return s.store.RevokeAllForSubject(ctx, subjectType, subjectID, s.clock.Now())
+	if !s.policy.RevokeRefreshOnLogout || s.store == nil || subjectID == 0 {
+		return nil
 	}
-	return nil
+	if s.policy.LogoutScope == authkit.LogoutFamily && sess != nil && sess.FamilyID != "" {
+		return s.store.RevokeFamily(ctx, sess.FamilyID, s.clock.Now())
+	}
+	return s.store.RevokeAllForSubject(ctx, subjectType, subjectID, s.clock.Now())
+}
+
+// LogoutAll revokes all access + refresh sessions for a subject.
+func (s *Service) LogoutAll(ctx context.Context, subjectType string, subjectID int64) error {
+	var first error
+	if s.sessions != nil {
+		if err := s.sessions.RevokeAll(ctx, subjectType, subjectID); err != nil {
+			first = err
+		}
+	}
+	if s.store != nil {
+		if err := s.store.RevokeAllForSubject(ctx, subjectType, subjectID, s.clock.Now()); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // RevokeAll clears access + refresh for a subject (password change / disable).

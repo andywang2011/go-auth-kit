@@ -32,6 +32,14 @@ const (
 	IndexBestEffort IndexFailureMode = "best_effort"
 )
 
+// LogoutScope controls whether logout revokes one refresh family or all families.
+type LogoutScope string
+
+const (
+	LogoutAll    LogoutScope = "all"
+	LogoutFamily LogoutScope = "family"
+)
+
 // TicketConsumeOrder controls MFA ticket consumption vs verification order.
 type TicketConsumeOrder string
 
@@ -121,6 +129,7 @@ type SessionPolicy struct {
 	ReloadProfileOnRefresh        bool
 	IndexFailureMode              IndexFailureMode
 	ReuseDetection                bool
+	LogoutScope                   LogoutScope
 	KeyPrefix                     string
 	AllowBodyRefresh              bool
 }
@@ -205,6 +214,7 @@ func AdminPolicy() Policy {
 			ReloadProfileOnRefresh:        true,
 			IndexFailureMode:              IndexFail,
 			ReuseDetection:                true,
+			LogoutScope:                   LogoutAll,
 			KeyPrefix:                     "pro:admin:",
 			AllowBodyRefresh:              false,
 		},
@@ -272,6 +282,7 @@ func MemberPolicy() Policy {
 			ReloadProfileOnRefresh:        false,
 			IndexFailureMode:              IndexBestEffort,
 			ReuseDetection:                true,
+			LogoutScope:                   LogoutFamily,
 			KeyPrefix:                     "pro:web:",
 			AllowBodyRefresh:              true,
 		},
