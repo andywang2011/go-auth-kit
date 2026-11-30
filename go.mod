@@ -3,7 +3,7 @@ module github.com/andywang2011/go-auth-kit
 go 1.27.4
 
 require (
-	github.com/alicebob/miniredis/v2 v2.40.0
+	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/andywang2011/go-crypto v0.2.1
 	github.com/andywang2011/go-oidc v0.3.1
 	github.com/golang-jwt/jwt/v5 v5.3.1
