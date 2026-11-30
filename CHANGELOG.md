@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-30
+
+
+### Added
+
+- `token` subpackage: JWT sign/parse (HS256 default, RS256, ES256), `MinSecretBytes`,
+  `WithLeeway` via `Config.Leeway`, optional `jti` + `RevocationStore`, claims map API
+  (no `*jwt.Token` leak). Preferred replacement for deprecated `go-jwt`.
+
+### Changed
+
+- `refresh.Service` uses per-family `sync.Map` locks instead of a global mutex, reducing
+  cross-family Refresh contention while keeping `RevokeIfActive` RowsAffected as the race source of truth.
+
+### Security
+
+- `websign.ValidateConfig` forbids `OnRedisError=allow` and `AllowLegacy` outside `development` (fail-closed replay protection).
+- MFA TOTP verify fails closed when `kv == nil` (replay protection requires KV; no silent skip).
+
+
 ## [0.2.0] - 2026-11-29
 
 ### Changed

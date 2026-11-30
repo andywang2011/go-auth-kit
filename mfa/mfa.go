@@ -319,7 +319,8 @@ func (s *Service) clearBrute(ctx context.Context, subjectType string, subjectID 
 
 func (s *Service) markTOTPUsed(ctx context.Context, subjectType string, subjectID int64, step int64) error {
 	if s.kv == nil {
-		return nil
+		// Fail closed: without KV there is no replay protection for TOTP steps.
+		return authkit.NewError(authkit.CodeBusy, "mfa kv required for totp replay protection")
 	}
 	ok, err := s.kv.SetNX(ctx, s.usedStepKey(subjectType, subjectID, step), []byte("1"), 90*time.Second)
 	if err != nil {

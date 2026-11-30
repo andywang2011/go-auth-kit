@@ -11,6 +11,6 @@
 //   - Does not import gin, go-app-kit, or any demo-* package.
 //   - Federated subpackage may depend on go-oidc/provider; core does not.
 //
-// Subpackages grow across L5–L10: password, lockout, captcha, session, refresh,
-// mfa, websign, federated, store/*.
+// Subpackages: password, lockout, captcha, session, refresh, mfa, websign,
+// federated, token (JWT), store/*.
 package authkit

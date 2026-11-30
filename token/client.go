@@ -1,0 +1,245 @@
+package token
+
+import (
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+
+	jwtlib "github.com/golang-jwt/jwt/v5"
+)
+
+// Client signs and parses JWTs without exposing *jwt.Token.
+type Client interface {
+	// Sign produces a compact JWT for claims with ttl (sets exp/iat when unset).
+	Sign(ctx context.Context, claims Claims, ttl time.Duration) (string, error)
+	// Parse validates tokenStr and returns claims. Checks RevocationStore when configured.
+	Parse(ctx context.Context, tokenStr string) (Claims, error)
+	// Revoke marks the token's jti as revoked when a RevocationStore is configured.
+	Revoke(ctx context.Context, tokenStr string, ttl time.Duration) error
+}
+
+type client struct {
+	cfg       Config
+	alg       Algorithm
+	method    jwtlib.SigningMethod
+	parseOpts []jwtlib.ParserOption
+	signKey   any
+	verifyKey any
+}
+
+var _ Client = (*client)(nil)
+
+// NewClient creates a Client from Config.
+func NewClient(cfg Config) (Client, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	alg := cfg.Algorithm
+	if alg == "" {
+		alg = HS256
+	}
+
+	c := &client{cfg: cfg, alg: alg}
+	opts := []jwtlib.ParserOption{jwtlib.WithValidMethods([]string{string(alg)})}
+	if cfg.Leeway > 0 {
+		opts = append(opts, jwtlib.WithLeeway(cfg.Leeway))
+	}
+	if cfg.Issuer != "" {
+		opts = append(opts, jwtlib.WithIssuer(cfg.Issuer))
+	}
+	if cfg.Audience != "" {
+		opts = append(opts, jwtlib.WithAudience(cfg.Audience))
+	}
+	c.parseOpts = opts
+
+	switch alg {
+	case HS256:
+		c.method = jwtlib.SigningMethodHS256
+		key := []byte(cfg.Secret)
+		c.signKey = key
+		c.verifyKey = key
+	case RS256:
+		c.method = jwtlib.SigningMethodRS256
+		if cfg.PrivateKey != nil {
+			c.signKey = cfg.PrivateKey
+		}
+		c.verifyKey = rsaPublic(cfg)
+		if c.verifyKey == nil && c.signKey != nil {
+			c.verifyKey = cfg.PrivateKey.(*rsa.PrivateKey).Public()
+		}
+	case ES256:
+		c.method = jwtlib.SigningMethodES256
+		if cfg.PrivateKey != nil {
+			c.signKey = cfg.PrivateKey
+		}
+		c.verifyKey = ecdsaPublic(cfg)
+		if c.verifyKey == nil && c.signKey != nil {
+			c.verifyKey = cfg.PrivateKey.(*ecdsa.PrivateKey).Public()
+		}
+	}
+	return c, nil
+}
+
+func rsaPublic(cfg Config) crypto.PublicKey {
+	if cfg.PublicKey != nil {
+		return cfg.PublicKey
+	}
+	if pk, ok := cfg.PrivateKey.(*rsa.PrivateKey); ok {
+		return &pk.PublicKey
+	}
+	return nil
+}
+
+func ecdsaPublic(cfg Config) crypto.PublicKey {
+	if cfg.PublicKey != nil {
+		return cfg.PublicKey
+	}
+	if pk, ok := cfg.PrivateKey.(*ecdsa.PrivateKey); ok {
+		return &pk.PublicKey
+	}
+	return nil
+}
+
+func (c *client) Sign(ctx context.Context, claims Claims, ttl time.Duration) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if c.signKey == nil {
+		return "", errors.New("token: signing key not configured")
+	}
+	if claims == nil {
+		claims = Claims{}
+	}
+	// Copy so caller map is not mutated unexpectedly for shared maps.
+	out := make(Claims, len(claims)+4)
+	for k, v := range claims {
+		out[k] = v
+	}
+	if err := setRegisteredDefaults(out, c.cfg.Issuer, c.cfg.Audience, ttl, c.cfg.IncludeJTI, newJTI); err != nil {
+		return "", err
+	}
+	tok := jwtlib.NewWithClaims(c.method, out.toMapClaims())
+	return tok.SignedString(c.signKey)
+}
+
+func (c *client) Parse(ctx context.Context, tokenStr string) (Claims, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.verifyKey == nil {
+		return nil, errors.New("token: verification key not configured")
+	}
+	parsed, err := jwtlib.Parse(tokenStr, func(t *jwtlib.Token) (interface{}, error) {
+		switch c.alg {
+		case HS256:
+			if _, ok := t.Method.(*jwtlib.SigningMethodHMAC); !ok {
+				return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+			}
+		case RS256:
+			if _, ok := t.Method.(*jwtlib.SigningMethodRSA); !ok {
+				return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+			}
+		case ES256:
+			if _, ok := t.Method.(*jwtlib.SigningMethodECDSA); !ok {
+				return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+			}
+		}
+		return c.verifyKey, nil
+	}, c.parseOpts...)
+	if err != nil {
+		return nil, mapParseErr(err)
+	}
+	if !parsed.Valid {
+		return nil, errors.New("token: invalid token")
+	}
+	mc, ok := parsed.Claims.(jwtlib.MapClaims)
+	if !ok {
+		return nil, errors.New("token: unexpected claims type")
+	}
+	claims := claimsFromMap(mc)
+	if store := c.cfg.RevocationStore; store != nil {
+		if jti := claims.ID(); jti != "" {
+			revoked, err := store.IsRevoked(ctx, jti)
+			if err != nil {
+				return nil, fmt.Errorf("token: revocation check: %w", err)
+			}
+			if revoked {
+				return nil, errors.New("token: revoked")
+			}
+		}
+	}
+	return claims, nil
+}
+
+func (c *client) Revoke(ctx context.Context, tokenStr string, ttl time.Duration) error {
+	if c.cfg.RevocationStore == nil {
+		return errors.New("token: revocation store not configured")
+	}
+	claims, err := c.Parse(ctx, tokenStr)
+	if err != nil {
+		// Still try to extract jti from an expired-but-signed token for logout.
+		claims, err = c.parseIgnoreExpiry(ctx, tokenStr)
+		if err != nil {
+			return err
+		}
+	}
+	jti := claims.ID()
+	if jti == "" {
+		return errors.New("token: missing jti")
+	}
+	return c.cfg.RevocationStore.Revoke(ctx, jti, ttl)
+}
+
+func (c *client) parseIgnoreExpiry(ctx context.Context, tokenStr string) (Claims, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	opts := append([]jwtlib.ParserOption{}, c.parseOpts...)
+	opts = append(opts, jwtlib.WithoutClaimsValidation())
+	parsed, err := jwtlib.Parse(tokenStr, func(t *jwtlib.Token) (interface{}, error) {
+		return c.verifyKey, nil
+	}, opts...)
+	if err != nil {
+		return nil, mapParseErr(err)
+	}
+	mc, ok := parsed.Claims.(jwtlib.MapClaims)
+	if !ok {
+		return nil, errors.New("token: unexpected claims type")
+	}
+	return claimsFromMap(mc), nil
+}
+
+func mapParseErr(err error) error {
+	switch {
+	case errors.Is(err, jwtlib.ErrTokenExpired):
+		return errors.New("token: expired")
+	case errors.Is(err, jwtlib.ErrTokenMalformed):
+		return errors.New("token: malformed")
+	case errors.Is(err, jwtlib.ErrTokenSignatureInvalid):
+		return errors.New("token: invalid signature")
+	case errors.Is(err, jwtlib.ErrTokenNotValidYet):
+		return errors.New("token: not valid yet")
+	case errors.Is(err, jwtlib.ErrTokenRequiredClaimMissing):
+		return fmt.Errorf("token: required claim missing: %w", err)
+	case errors.Is(err, jwtlib.ErrTokenInvalidIssuer):
+		return errors.New("token: invalid issuer")
+	case errors.Is(err, jwtlib.ErrTokenInvalidAudience):
+		return errors.New("token: invalid audience")
+	default:
+		return fmt.Errorf("token: invalid: %w", err)
+	}
+}
+
+func newJTI() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("token: jti: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
+}

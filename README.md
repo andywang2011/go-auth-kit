@@ -1,6 +1,6 @@
 # go-auth-kit
 
-Authentication domain kit: password policy, lockout, captcha, sessions, MFA, request signing, and federated login orchestration.
+Authentication domain kit: password policy, lockout, captcha, sessions, MFA, request signing, federated login orchestration, and JWT (`token`).
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/andywang2011/go-auth-kit.svg)](https://pkg.go.dev/github.com/andywang2011/go-auth-kit)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)

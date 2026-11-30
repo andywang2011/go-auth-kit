@@ -129,6 +129,29 @@ func TestEnforceToggle(t *testing.T) {
 	}
 }
 
+func TestVerifyFailsClosedWithoutKV(t *testing.T) {
+	db := memstore.NewStore()
+	p := authkit.AdminPolicy().MFA
+	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), nil, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, nil, "pro:admin:")
+	ctx := context.Background()
+
+	_, secret, err := svc.Setup(ctx, "admin", 99, "nokv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = svc.Verify(ctx, "admin", 99, code)
+	if err == nil {
+		t.Fatal("expected error when kv is nil")
+	}
+	if authkit.CodeOf(err) != authkit.CodeBusy {
+		t.Fatalf("want CodeBusy, got %v", err)
+	}
+}
+
 func TestVerifyRejectsSameStepTOTPReuse(t *testing.T) {
 	kv := memstore.NewKV()
 	db := memstore.NewStore()

@@ -34,7 +34,10 @@ type Service struct {
 	clock    authkit.Clock
 	log      authkit.Logger
 	check    SubjectChecker
-	mu       sync.Mutex
+	// familyLocks serializes concurrent Refresh within one token family.
+	// Cross-family refreshes do not contend. Store.RevokeIfActive RowsAffected
+	// remains the source of truth for races that slip past the lock.
+	familyLocks sync.Map // familyID -> *sync.Mutex
 }
 
 // New constructs a refresh Service.
@@ -76,6 +79,13 @@ func familyOf(row *entity.RefreshToken) string {
 		return row.FamilyID
 	}
 	return strconv.FormatInt(row.ID, 10)
+}
+
+func (s *Service) lockFamily(family string) func() {
+	v, _ := s.familyLocks.LoadOrStore(family, &sync.Mutex{})
+	m := v.(*sync.Mutex)
+	m.Lock()
+	return m.Unlock
 }
 
 // Issue creates an access session and optional refresh token.
@@ -126,13 +136,23 @@ func (s *Service) Issue(ctx context.Context, data session.Data, withRefresh bool
 
 // Refresh rotates a refresh token and issues a new access session.
 func (s *Service) Refresh(ctx context.Context, rawRefresh, device, ip, ua string, newSession session.Data) (*TokenPair, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.store == nil {
 		return nil, authkit.NewError(authkit.CodeRefreshInvalid, "refresh store missing")
 	}
 	hash := hashToken(rawRefresh)
 	row, err := s.store.GetByHash(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil || row.ID == 0 {
+		return nil, authkit.NewError(authkit.CodeRefreshInvalid, "unknown refresh")
+	}
+	family := familyOf(row)
+	unlock := s.lockFamily(family)
+	defer unlock()
+
+	// Re-load under the family lock so concurrent rotations see current state.
+	row, err = s.store.GetByHash(ctx, hash)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +187,6 @@ func (s *Service) Refresh(ctx context.Context, rawRefresh, device, ip, ua string
 	if err != nil {
 		return nil, authkit.WrapError(authkit.CodeInternal, "generate refresh", err)
 	}
-	family := familyOf(row)
 	newRow := &entity.RefreshToken{
 		TokenHash:   newHash,
 		FamilyID:    family,

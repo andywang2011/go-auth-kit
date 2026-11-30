@@ -122,6 +122,19 @@ func TestValidateConfig(t *testing.T) {
 	if err := websign.ValidateConfig("development", websign.Config{Enabled: false}); err != nil {
 		t.Fatal(err)
 	}
+	if err := websign.ValidateConfig("production", websign.Config{
+		Enabled: true, OnRedisError: authkit.WebSignRedisAllow,
+	}); err == nil {
+		t.Fatal("prod must reject OnRedisError=allow")
+	}
+	if err := websign.ValidateConfig("production", websign.Config{
+		Enabled: true, AllowLegacy: true,
+	}); err == nil {
+		t.Fatal("prod must reject AllowLegacy")
+	}
+	if err := websign.ValidateConfig("production", websign.Config{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestSecretRotation(t *testing.T) {

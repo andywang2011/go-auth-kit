@@ -25,6 +25,7 @@ type Config struct {
 
 // ValidateConfig enforces A2 startup rules for websign.
 // Empty env is a configuration error. enabled=false is only allowed when env=development.
+// Production (non-development) also forbids fail-open Redis errors and legacy v1 signing.
 func ValidateConfig(env string, cfg Config) error {
 	env = strings.TrimSpace(strings.ToLower(env))
 	if env == "" {
@@ -32,6 +33,14 @@ func ValidateConfig(env string, cfg Config) error {
 	}
 	if !cfg.Enabled && env != "development" {
 		return fmt.Errorf("websign: enabled=false is only allowed when app.env=development")
+	}
+	if env != "development" {
+		if cfg.OnRedisError == authkit.WebSignRedisAllow {
+			return fmt.Errorf("websign: OnRedisError=allow is forbidden outside development (replay protection must fail closed)")
+		}
+		if cfg.AllowLegacy {
+			return fmt.Errorf("websign: AllowLegacy is forbidden outside development")
+		}
 	}
 	return nil
 }
