@@ -51,13 +51,18 @@ func (s *Service) ipFailKey(subject, identifier, ip string) string {
 }
 
 // IsLocked reports whether subject+identifier is locked.
+//
+// On a KV error the error is always returned. With RedisDegradeFailClosed the
+// result is locked=true; with RedisDegradeCaptchaOnly it is locked=false and the
+// caller must require a captcha before evaluating credentials. A nil KV disables
+// lockout and returns (false, nil).
 func (s *Service) IsLocked(ctx context.Context, subject, identifier string) (bool, error) {
 	if s.kv == nil {
 		return false, nil
 	}
 	v, err := s.kv.Get(ctx, s.lockKey(subject, identifier))
 	if err != nil {
-		return false, err
+		return s.policy.RedisDegrade == authkit.RedisDegradeFailClosed, err
 	}
 	return len(v) > 0, nil
 }
@@ -81,9 +86,11 @@ func (s *Service) FailCount(ctx context.Context, subject, identifier string) (in
 	return n, nil
 }
 
-// RecordFailure increments counters atomically (IncrWithTTL) and locks at MaxFails.
-// When Policy.ByIP and ip is non-empty, also increments account+IP dimension.
+// RecordFailure increments the account counter atomically (IncrWithTTL) and locks
+// at MaxFails. KV errors are returned; callers apply Policy.RedisDegrade.
+// ip is accepted for API compatibility and no longer written (see LockoutPolicy.ByIP).
 func (s *Service) RecordFailure(ctx context.Context, subject, identifier, ip string) error {
+	_ = ip
 	if s.kv == nil {
 		return nil
 	}
@@ -92,18 +99,14 @@ func (s *Service) RecordFailure(ctx context.Context, subject, identifier, ip str
 	if err != nil {
 		return err
 	}
-	if s.policy.ByIP && ip != "" {
-		if _, err := s.kv.IncrWithTTL(ctx, s.ipFailKey(subject, identifier, ip), window); err != nil {
-			return err
-		}
-	}
 	if int(n) >= s.policy.MaxFails {
 		return s.kv.Set(ctx, s.lockKey(subject, identifier), []byte("1"), window)
 	}
 	return nil
 }
 
-// Clear removes fail counters and lock keys.
+// Clear removes fail counters and lock keys, including account+IP counters
+// written by earlier versions when Policy.ByIP is set.
 func (s *Service) Clear(ctx context.Context, subject, identifier, ip string) error {
 	if s.kv == nil {
 		return nil
@@ -116,6 +119,7 @@ func (s *Service) Clear(ctx context.Context, subject, identifier, ip string) err
 }
 
 // RequiresCaptcha reports whether captcha is required before the next attempt.
+// A KV error always returns (true, err) regardless of RedisDegrade.
 func (s *Service) RequiresCaptcha(ctx context.Context, subject, identifier string) (bool, error) {
 	if s.captcha.Mode == authkit.CaptchaAlways {
 		return true, nil
@@ -125,10 +129,6 @@ func (s *Service) RequiresCaptcha(ctx context.Context, subject, identifier strin
 	}
 	n, err := s.FailCount(ctx, subject, identifier)
 	if err != nil {
-		if s.policy.RedisDegrade == authkit.RedisDegradeCaptchaOnly ||
-			s.policy.RedisDegrade == authkit.RedisDegradeFailClosed {
-			return true, err
-		}
 		return true, err
 	}
 	return n >= s.afterFails, nil

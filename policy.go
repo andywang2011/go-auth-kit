@@ -99,11 +99,17 @@ type LockoutPolicy struct {
 	Window time.Duration
 	// LockDuration is the TTL for fail counters and lock keys.
 	LockDuration time.Duration
-	// ByIP enables account+IP failure dimension in addition to account.
+	// ByIP is retained for compatibility and has no effect on locking: the
+	// account counter is always >= any account+IP counter, so the extra dimension
+	// could never lock first. lockout.Service no longer writes it; Clear still
+	// removes keys left by earlier versions when ByIP is set.
 	ByIP bool
 	// Scopes lists lockout subject namespaces (e.g. "login", "pwd_reset").
 	Scopes []string
 	// RedisDegrade selects behavior when Redis errors (default captcha_only).
+	// fail_closed: lockout.IsLocked reports locked=true on KV errors.
+	// captcha_only: IsLocked reports locked=false with the error; callers must
+	// require a captcha before evaluating credentials.
 	RedisDegrade RedisDegradeMode
 	// KeyPrefix is the Redis key prefix (e.g. "pro:admin:" or "pro:web:").
 	KeyPrefix string
