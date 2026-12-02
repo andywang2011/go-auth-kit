@@ -232,3 +232,97 @@ func TestDeleteAndRevokeAllCallLegacyStore(t *testing.T) {
 		t.Fatalf("revokeAll=%d", legacy.revokeAll)
 	}
 }
+
+func TestLegacySessionHonorsIdleTimeout(t *testing.T) {
+	clock := &fixedClock{t: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+	policy := authkit.AdminPolicy().Session
+	policy.IdleTimeout = 30 * time.Minute
+	legacy := &legacyStore{
+		data: &session.Data{
+			SubjectType: "admin",
+			SubjectID:   7,
+			LastActive:  clock.t.Add(-31 * time.Minute),
+		},
+	}
+	svc := session.New(memstore.NewKV(), policy, clock, nil, session.WithLegacy(legacy, clock.t.Add(time.Hour)))
+
+	got, err := svc.Get(context.Background(), "admin", "legacy-token")
+	if authkit.CodeOf(err) != authkit.CodeTokenExpired || got != nil {
+		t.Fatalf("expected idle timeout error and nil session, got data=%+v err=%v", got, err)
+	}
+	if legacy.deleteCall != "legacy-token" {
+		t.Fatalf("expected legacy token delete on idle expire, got deleteCall=%q", legacy.deleteCall)
+	}
+}
+
+func TestLegacySessionZeroLastActiveRejectedWhenIdleTimeoutEnabled(t *testing.T) {
+	clock := &fixedClock{t: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+	policy := authkit.AdminPolicy().Session
+	policy.IdleTimeout = 30 * time.Minute
+	legacy := &legacyStore{
+		data: &session.Data{
+			SubjectType: "admin",
+			SubjectID:   7,
+		},
+	}
+	svc := session.New(memstore.NewKV(), policy, clock, nil, session.WithLegacy(legacy, clock.t.Add(time.Hour)))
+
+	got, err := svc.Get(context.Background(), "admin", "legacy-token")
+	if authkit.CodeOf(err) != authkit.CodeTokenExpired || got != nil {
+		t.Fatalf("expected zero LastActive legacy session to fail closed, got data=%+v err=%v", got, err)
+	}
+}
+
+func TestLegacySessionReadDoesNotRefreshLastActive(t *testing.T) {
+	clock := &fixedClock{t: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+	policy := authkit.AdminPolicy().Session
+	policy.IdleTimeout = 30 * time.Minute
+	initialLastActive := clock.t.Add(-20 * time.Minute)
+	legacy := &legacyStore{
+		data: &session.Data{
+			SubjectType: "admin",
+			SubjectID:   7,
+			LastActive:  initialLastActive,
+		},
+	}
+	kv := memstore.NewKV()
+	svc := session.New(kv, policy, clock, nil, session.WithLegacy(legacy, clock.t.Add(2*time.Hour)))
+
+	got, err := svc.Get(context.Background(), "admin", "legacy-token")
+	if err != nil || got == nil {
+		t.Fatalf("expected active legacy session, got data=%+v err=%v", got, err)
+	}
+	if !got.Legacy {
+		t.Fatal("expected Legacy=true")
+	}
+	if !got.LastActive.Equal(initialLastActive) {
+		t.Fatalf("Get refreshed LastActive: got=%v want=%v", got.LastActive, initialLastActive)
+	}
+	if err := svc.Touch(context.Background(), "admin", "legacy-token", got); err != nil {
+		t.Fatalf("Touch failed: %v", err)
+	}
+	if !got.LastActive.Equal(initialLastActive) {
+		t.Fatalf("Touch refreshed legacy LastActive: got=%v want=%v", got.LastActive, initialLastActive)
+	}
+
+	// Advance clock by 11 minutes -> 31m after initialLastActive (> 30m idle timeout)
+	clock.t = clock.t.Add(11 * time.Minute)
+	got, err = svc.Get(context.Background(), "admin", "legacy-token")
+	if authkit.CodeOf(err) != authkit.CodeTokenExpired || got != nil {
+		t.Fatalf("expected legacy session to expire without LastActive refresh, got data=%+v err=%v", got, err)
+	}
+}
+
+func TestGetSkipsLegacyAtExactWindowBoundary(t *testing.T) {
+	clock := &fixedClock{t: time.Date(2026, 1, 1, 1, 0, 0, 0, time.UTC)}
+	legacy := &legacyStore{data: &session.Data{SubjectType: "member", SubjectID: 3}}
+	svc := session.New(memstore.NewKV(), authkit.MemberPolicy().Session, clock, nil, session.WithLegacy(legacy, clock.t))
+
+	got, err := svc.Get(context.Background(), "member", "legacy-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != nil || legacy.getCalls != 0 {
+		t.Fatalf("expected legacy skipped at exact boundary, got=%+v calls=%d", got, legacy.getCalls)
+	}
+}

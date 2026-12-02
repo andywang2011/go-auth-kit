@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `session.Service.Get` now enforces `IdleTimeout` (failing closed when `LastActive` is zero) for legacy fallback sessions as well as primary sessions, without refreshing `LastActive` on legacy reads.
+
 ## [0.2.1] - 2026-11-30
 
 

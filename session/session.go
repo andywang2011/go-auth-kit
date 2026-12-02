@@ -150,6 +150,12 @@ func (s *Service) Get(ctx context.Context, subjectType, rawToken string) (*Data,
 		}
 		if data != nil {
 			data.Legacy = true
+			if s.policy.IdleTimeout > 0 {
+				if data.LastActive.IsZero() || s.clock.Now().Sub(data.LastActive) > s.policy.IdleTimeout {
+					_ = s.Delete(ctx, subjectType, rawToken)
+					return nil, authkit.NewError(authkit.CodeTokenExpired, "idle timeout")
+				}
+			}
 		}
 		return data, nil
 	}
@@ -158,7 +164,7 @@ func (s *Service) Get(ctx context.Context, subjectType, rawToken string) (*Data,
 		return nil, authkit.WrapError(authkit.CodeInternal, "unmarshal session", err)
 	}
 	if s.policy.IdleTimeout > 0 {
-		if s.clock.Now().Sub(data.LastActive) > s.policy.IdleTimeout {
+		if data.LastActive.IsZero() || s.clock.Now().Sub(data.LastActive) > s.policy.IdleTimeout {
 			_ = s.Delete(ctx, subjectType, rawToken)
 			return nil, authkit.NewError(authkit.CodeTokenExpired, "idle timeout")
 		}
