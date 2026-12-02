@@ -38,6 +38,7 @@ type Service struct {
 	identities IdentityStore
 	accounts  authkit.AccountStore
 	subject   string
+	tx        TxRunner
 }
 
 // New constructs a federated Service.
@@ -49,6 +50,21 @@ func New(policy authkit.FederatedPolicy, subject string, registry ProviderRegist
 		subject = authkit.SubjectMember
 	}
 	return &Service{policy: policy, subject: subject, registry: registry, states: states, binds: binds, identities: identities, accounts: accounts}
+}
+
+// TxRunner runs fn in one database transaction: fn's error rolls it back, nil
+// commits. Stores that take part must pick the transaction up from the ctx
+// passed to fn (for example a gorm *DB carried in the context).
+type TxRunner interface {
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// WithTx makes auto-register create the account and its identity row in one
+// transaction. Without it the two writes are separate, and a failure of the
+// second leaves an account with no identity. Returns s for chaining.
+func (s *Service) WithTx(tx TxRunner) *Service {
+	s.tx = tx
+	return s
 }
 
 func randomURLSafe(n int) (string, error) {
@@ -213,18 +229,31 @@ func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Re
 	if family == "" {
 		family = prof.Provider
 	}
-	if existing, _ := s.identities.GetByProviderSub(ctx, s.subject, prof.Provider, prof.Subject); existing != nil {
+	existing, err := s.identities.GetByProviderSub(ctx, s.subject, prof.Provider, prof.Subject)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
 		return &Result{SubjectType: existing.SubjectType, SubjectID: existing.SubjectID, Profile: prof}, nil
 	}
 	if prof.LinkKey != "" {
-		if existing, _ := s.identities.GetByLinkKey(ctx, s.subject, family, prof.LinkKey); existing != nil {
-			_, _ = s.linkIdentity(ctx, existing.SubjectType, existing.SubjectID, prof)
+		existing, err := s.identities.GetByLinkKey(ctx, s.subject, family, prof.LinkKey)
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil {
+			if _, err := s.linkIdentity(ctx, existing.SubjectType, existing.SubjectID, prof); err != nil {
+				return nil, err
+			}
 			return &Result{SubjectType: existing.SubjectType, SubjectID: existing.SubjectID, Profile: prof}, nil
 		}
 	}
 	if prof.Email != "" && s.accounts != nil {
 		acc, err := s.accounts.FindByIdentifier(ctx, s.subject, strings.ToLower(prof.Email))
-		if err == nil && acc != nil && acc.ID != 0 {
+		if err != nil {
+			return nil, err
+		}
+		if acc != nil && acc.ID != 0 {
 			ticket, err := s.issueBindTicket(ctx, prof)
 			if err != nil {
 				return nil, err
@@ -241,11 +270,21 @@ func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Re
 		if s.accounts == nil {
 			return nil, authkit.NewError(authkit.CodeInternal, "account store missing")
 		}
-		id, err := s.accounts.CreateFromProfile(ctx, s.subject, profileMap(prof))
-		if err != nil {
-			return nil, err
+		var id int64
+		create := func(ctx context.Context) error {
+			var err error
+			if id, err = s.accounts.CreateFromProfile(ctx, s.subject, profileMap(prof)); err != nil {
+				return err
+			}
+			_, err = s.linkIdentity(ctx, s.subject, id, prof)
+			return err
 		}
-		if _, err := s.linkIdentity(ctx, s.subject, id, prof); err != nil {
+		if s.tx != nil {
+			err = s.tx.InTx(ctx, create)
+		} else {
+			err = create(ctx)
+		}
+		if err != nil {
 			return nil, err
 		}
 		return &Result{SubjectType: s.subject, SubjectID: id, IsNew: true, Profile: prof}, nil
