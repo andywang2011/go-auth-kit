@@ -232,3 +232,104 @@ func TestRevokeAllAccessFailureStillRevokesRefresh(t *testing.T) {
 		t.Fatalf("refresh must be revoked even when access revoke failed, got %v", err)
 	}
 }
+
+type getFailKV struct {
+	*memstore.KV
+	err error
+}
+
+func (k *getFailKV) Get(ctx context.Context, key string) ([]byte, error) {
+	if k.err != nil {
+		return nil, k.err
+	}
+	return k.KV.Get(ctx, key)
+}
+
+type testClock struct{ t time.Time }
+
+func (c *testClock) Now() time.Time { return c.t }
+
+// S-087: the access session is gone (idle timeout deleted it); logout must still
+// revoke every refresh token of the subject, found through the refresh token.
+func TestLogoutSessionRevokesRefreshWhenAccessExpiredByIdle(t *testing.T) {
+	policy := authkit.AdminPolicy().Session
+	policy.IdleTimeout = 10 * time.Minute
+	policy.ReuseDetection = true
+	clock := &testClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	kv := memstore.NewKV()
+	db := memstore.NewStore()
+	sess := session.New(kv, policy, clock, nil)
+	svc := refresh.New(refresh.NewMemStore(db), sess, policy, clock, nil, nil)
+	ctx := context.Background()
+
+	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 4, LastActive: clock.t}, true, "d", "ip", "ua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 4, LastActive: clock.t}, true, "d2", "ip", "ua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.t = clock.t.Add(11 * time.Minute) // idle timeout: Get deletes access and reports expiry.
+
+	if err := svc.LogoutSession(ctx, "admin", pair.AccessToken, pair.RefreshToken); err != nil {
+		t.Fatalf("LogoutSession: %v", err)
+	}
+	for name, raw := range map[string]string{"current": pair.RefreshToken, "other device": other.RefreshToken} {
+		if _, err := svc.Refresh(ctx, raw, "d", "ip", "ua", session.Data{}); authkit.CodeOf(err) != authkit.CodeRefreshInvalid {
+			t.Fatalf("%s refresh must be revoked, got %v", name, err)
+		}
+	}
+}
+
+// S-087: no access token at all, only the refresh token.
+func TestLogoutSessionWithRefreshOnly(t *testing.T) {
+	svc, _, _ := newSvc(t, authkit.AdminPolicy().Session, nil)
+	ctx := context.Background()
+	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 8}, true, "d", "ip", "ua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.LogoutSession(ctx, "admin", "", pair.RefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Refresh(ctx, pair.RefreshToken, "d", "ip", "ua", session.Data{}); authkit.CodeOf(err) != authkit.CodeRefreshInvalid {
+		t.Fatalf("refresh must be revoked, got %v", err)
+	}
+}
+
+// S-087: a refresh token of another subject type must not be honoured.
+func TestLogoutSessionIgnoresRefreshOfOtherSubjectType(t *testing.T) {
+	svc, _, _ := newSvc(t, authkit.AdminPolicy().Session, nil)
+	ctx := context.Background()
+	pair, err := svc.Issue(ctx, session.Data{SubjectType: "member", SubjectID: 8}, true, "d", "ip", "ua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.LogoutSession(ctx, "admin", "", pair.RefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Refresh(ctx, pair.RefreshToken, "d", "ip", "ua", session.Data{}); err != nil {
+		t.Fatalf("member refresh must be untouched by an admin logout: %v", err)
+	}
+}
+
+// S-087: an infrastructure failure while loading the access session must not be reported as success.
+func TestLogoutDoesNotReportSuccessWhenAccessLookupFails(t *testing.T) {
+	policy := authkit.AdminPolicy().Session
+	kv := &getFailKV{KV: memstore.NewKV()}
+	sess := session.New(kv, policy, nil, nil)
+	svc := refresh.New(refresh.NewMemStore(memstore.NewStore()), sess, policy, nil, nil, nil)
+	ctx := context.Background()
+	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 2}, true, "d", "ip", "ua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kv.err = context.DeadlineExceeded
+	if err := svc.Logout(ctx, "admin", pair.AccessToken, 0); err == nil {
+		t.Fatal("Logout must fail when the subject cannot be determined because of a backend error")
+	}
+	if err := svc.LogoutSession(ctx, "admin", pair.AccessToken, ""); err == nil {
+		t.Fatal("LogoutSession must fail when the subject cannot be determined because of a backend error")
+	}
+}

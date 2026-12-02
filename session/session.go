@@ -206,7 +206,10 @@ func (s *Service) Delete(ctx context.Context, subjectType, rawToken string) erro
 	th := HashToken(rawToken)
 	key := tokenKey(s.policy.KeyPrefix, subjectType, th)
 	raw, _ := s.kv.Get(ctx, key)
-	_ = s.kv.Del(ctx, key)
+	if err := s.kv.Del(ctx, key); err != nil {
+		// Keep the index entry so a retry can still find the token.
+		return err
+	}
 	if s.legacyActive() {
 		if err := s.legacy.Delete(ctx, subjectType, rawToken); err != nil {
 			s.log.Warn("legacy session delete failed", "err", err, "subject_type", subjectType)

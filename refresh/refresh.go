@@ -242,22 +242,98 @@ func (s *Service) handleReuse(ctx context.Context, row *entity.RefreshToken, ip,
 }
 
 // Logout deletes access and optionally revokes all refresh tokens.
+//
+// When subjectID is 0 the subject is read from the access session. If that
+// lookup fails for a reason other than the session being absent or expired, the
+// error is returned instead of reporting success; use LogoutSession to also
+// identify the subject through the refresh token.
 func (s *Service) Logout(ctx context.Context, subjectType, accessToken string, subjectID int64) error {
 	var sess *session.Data
+	var lookupErr error
 	if s.sessions != nil && accessToken != "" {
-		sess, _ = s.sessions.Get(ctx, subjectType, accessToken)
+		sess, lookupErr = s.sessions.Get(ctx, subjectType, accessToken)
+		if lookupErr != nil && authkit.CodeOf(lookupErr) == authkit.CodeTokenExpired {
+			lookupErr = nil
+		}
 		if sess != nil && subjectID == 0 {
 			subjectID = sess.SubjectID
 		}
-		_ = s.sessions.Delete(ctx, subjectType, accessToken)
+		if err := s.sessions.Delete(ctx, subjectType, accessToken); err != nil && lookupErr == nil {
+			lookupErr = err
+		}
 	}
-	if !s.policy.RevokeRefreshOnLogout || s.store == nil || subjectID == 0 {
-		return nil
+	if subjectID == 0 {
+		return lookupErr
 	}
+	if !s.policy.RevokeRefreshOnLogout || s.store == nil {
+		return lookupErr
+	}
+	var err error
 	if s.policy.LogoutScope == authkit.LogoutFamily && sess != nil && sess.FamilyID != "" {
-		return s.store.RevokeFamily(ctx, sess.FamilyID, s.clock.Now())
+		err = s.store.RevokeFamily(ctx, sess.FamilyID, s.clock.Now())
+	} else {
+		err = s.store.RevokeAllForSubject(ctx, subjectType, subjectID, s.clock.Now())
 	}
-	return s.store.RevokeAllForSubject(ctx, subjectType, subjectID, s.clock.Now())
+	if err != nil {
+		return err
+	}
+	return lookupErr
+}
+
+// LogoutSession logs out by access token and/or refresh token. Unlike Logout it
+// does not need a live access session: when the access token is missing,
+// expired by idle timeout or already deleted, the subject is resolved from the
+// refresh token (a row of another subjectType is ignored) and all refresh tokens
+// of that subject are revoked. A backend failure that leaves the subject unknown
+// is returned as an error rather than reported as success.
+func (s *Service) LogoutSession(ctx context.Context, subjectType, accessToken, rawRefresh string) error {
+	var first error
+	subjects := map[int64]struct{}{}
+	var family string
+	if s.sessions != nil && accessToken != "" {
+		sess, err := s.sessions.Get(ctx, subjectType, accessToken)
+		if err != nil && authkit.CodeOf(err) != authkit.CodeTokenExpired {
+			first = err
+		}
+		if sess != nil {
+			if sess.SubjectID != 0 {
+				subjects[sess.SubjectID] = struct{}{}
+			}
+			family = sess.FamilyID
+		}
+		if derr := s.sessions.Delete(ctx, subjectType, accessToken); derr != nil && first == nil {
+			first = derr
+		}
+	}
+	if rawRefresh != "" && s.store != nil {
+		row, err := s.store.GetByHash(ctx, hashToken(rawRefresh))
+		if err != nil {
+			if first == nil {
+				first = err
+			}
+		} else if row != nil && row.ID != 0 && row.SubjectType == subjectType && row.SubjectID != 0 {
+			subjects[row.SubjectID] = struct{}{}
+			if family == "" {
+				family = familyOf(row)
+			}
+		}
+	}
+	if len(subjects) == 0 || s.store == nil || !s.policy.RevokeRefreshOnLogout {
+		return first
+	}
+	now := s.clock.Now()
+	if s.policy.LogoutScope == authkit.LogoutFamily && family != "" && len(subjects) == 1 {
+		if err := s.store.RevokeFamily(ctx, family, now); err != nil && first == nil {
+			first = err
+		}
+		return first
+	}
+	for id := range subjects {
+		if err := s.store.RevokeAllForSubject(ctx, subjectType, id, now); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // LogoutAll revokes all access + refresh sessions for a subject.

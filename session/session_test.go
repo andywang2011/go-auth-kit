@@ -386,3 +386,22 @@ func TestRevokeAllContinuesAfterError(t *testing.T) {
 		}
 	}
 }
+
+// S-087: Delete must report a failed delete so Logout cannot claim success.
+func TestDeleteReturnsDelError(t *testing.T) {
+	ctx := context.Background()
+	kv := &failKV{KV: memstore.NewKV()}
+	svc := session.New(kv, authkit.AdminPolicy().Session, nil, nil)
+	tok, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kv.delErr = context.DeadlineExceeded
+	if err := svc.Delete(ctx, "admin", tok); err == nil {
+		t.Fatal("Delete must return the Del error")
+	}
+	hashes, _ := svc.ListTokenHashes(ctx, "admin", 12)
+	if len(hashes) != 1 {
+		t.Fatalf("index entry must be kept for retry, got %v", hashes)
+	}
+}
