@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `session.Service.RevokeAll` now returns the first `Del` / index-removal / legacy-revoke error instead of always returning nil (every token is still attempted; the index entry of a token that failed to delete is kept so a retry can find it). Callers that previously ignored the result must now check it before reporting a disable/delete/password change as successful.
 - `session.Service.Get` now enforces `IdleTimeout` (failing closed when `LastActive` is zero) for legacy fallback sessions as well as primary sessions, without refreshing `LastActive` on legacy reads.
 
 ## [0.2.1] - 2026-11-30

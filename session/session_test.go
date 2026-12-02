@@ -19,6 +19,22 @@ type failKV struct {
 	*memstore.KV
 	zaddErr error
 	setErr  error
+	delErr  error
+	zremErr error
+}
+
+func (kv *failKV) Del(ctx context.Context, keys ...string) error {
+	if kv.delErr != nil {
+		return kv.delErr
+	}
+	return kv.KV.Del(ctx, keys...)
+}
+
+func (kv *failKV) ZRem(ctx context.Context, key string, members ...string) error {
+	if kv.zremErr != nil {
+		return kv.zremErr
+	}
+	return kv.KV.ZRem(ctx, key, members...)
 }
 
 type legacyStore struct {
@@ -324,5 +340,49 @@ func TestGetSkipsLegacyAtExactWindowBoundary(t *testing.T) {
 	}
 	if got != nil || legacy.getCalls != 0 {
 		t.Fatalf("expected legacy skipped at exact boundary, got=%+v calls=%d", got, legacy.getCalls)
+	}
+}
+
+// S-086: RevokeAll must not report success when the access-token delete fails.
+func TestRevokeAllReturnsDelError(t *testing.T) {
+	ctx := context.Background()
+	kv := &failKV{KV: memstore.NewKV()}
+	svc := session.New(kv, authkit.AdminPolicy().Session, nil, nil)
+	tok, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kv.delErr = context.DeadlineExceeded
+	if err := svc.RevokeAll(ctx, "admin", 5); err == nil {
+		t.Fatal("RevokeAll must return the Del error")
+	}
+	// the token must still be there (nothing was deleted) so the caller can retry.
+	kv.delErr = nil
+	if got, _ := svc.Get(ctx, "admin", tok); got == nil {
+		t.Fatal("session should survive a failed revoke")
+	}
+	if err := svc.RevokeAll(ctx, "admin", 5); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got, _ := svc.Get(ctx, "admin", tok); got != nil {
+		t.Fatal("session should be gone after successful revoke")
+	}
+}
+
+// S-086: a failing index removal is also surfaced, and does not stop later tokens being deleted.
+func TestRevokeAllContinuesAfterError(t *testing.T) {
+	ctx := context.Background()
+	kv := &failKV{KV: memstore.NewKV()}
+	svc := session.New(kv, authkit.AdminPolicy().Session, nil, nil)
+	t1, _ := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 6})
+	t2, _ := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 6})
+	kv.zremErr = context.DeadlineExceeded
+	if err := svc.RevokeAll(ctx, "admin", 6); err == nil {
+		t.Fatal("expected ZRem error")
+	}
+	for _, tok := range []string{t1, t2} {
+		if got, _ := svc.Get(ctx, "admin", tok); got != nil {
+			t.Fatal("every access token must be deleted even when the index cleanup fails")
+		}
 	}
 }

@@ -238,22 +238,37 @@ func (s *Service) ListTokenHashes(ctx context.Context, subjectType string, subje
 	return s.kv.ZRangeByScore(ctx, idx, float64(s.clock.Now().Unix()), 1e18)
 }
 
-// RevokeAll deletes all access sessions for a subject.
+// RevokeAll deletes all access sessions for a subject. Every token is attempted
+// even after a failure; the first error is returned so callers never report a
+// revocation as successful when an access token may still be valid.
 func (s *Service) RevokeAll(ctx context.Context, subjectType string, subjectID int64) error {
 	hashes, err := s.ListTokenHashes(ctx, subjectType, subjectID)
 	if err != nil {
 		return err
 	}
+	var first error
+	idx := indexKey(s.policy.KeyPrefix, subjectType, subjectID)
 	for _, th := range hashes {
-		_ = s.kv.Del(ctx, tokenKey(s.policy.KeyPrefix, subjectType, th))
-		_ = s.kv.ZRem(ctx, indexKey(s.policy.KeyPrefix, subjectType, subjectID), th)
+		if err := s.kv.Del(ctx, tokenKey(s.policy.KeyPrefix, subjectType, th)); err != nil {
+			if first == nil {
+				first = err
+			}
+			// Keep the index entry so a retry can find and delete the token.
+			continue
+		}
+		if err := s.kv.ZRem(ctx, idx, th); err != nil && first == nil {
+			first = err
+		}
 	}
 	if s.legacyActive() {
 		if err := s.legacy.RevokeAll(ctx, subjectType, subjectID); err != nil {
 			s.log.Warn("legacy session revoke-all failed", "err", err, "subject_type", subjectType, "subject_id", subjectID)
+			if first == nil {
+				first = err
+			}
 		}
 	}
-	return nil
+	return first
 }
 
 // AccessTTLSeconds returns ExpiresIn for token pairs.

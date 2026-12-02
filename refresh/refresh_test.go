@@ -198,3 +198,37 @@ func TestLogoutAllRevokesEveryFamily(t *testing.T) {
 		t.Fatal("all refresh tokens should be revoked")
 	}
 }
+
+type delFailKV struct {
+	*memstore.KV
+	err error
+}
+
+func (k *delFailKV) Del(ctx context.Context, keys ...string) error {
+	if k.err != nil {
+		return k.err
+	}
+	return k.KV.Del(ctx, keys...)
+}
+
+// S-086: a failed access revoke is reported, and does not skip the refresh revoke.
+func TestRevokeAllAccessFailureStillRevokesRefresh(t *testing.T) {
+	policy := authkit.AdminPolicy().Session
+	policy.ReuseDetection = true
+	kv := &delFailKV{KV: memstore.NewKV()}
+	db := memstore.NewStore()
+	sess := session.New(kv, policy, nil, nil)
+	svc := refresh.New(refresh.NewMemStore(db), sess, policy, nil, nil, nil)
+	ctx := context.Background()
+	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 3}, true, "d", "ip", "ua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kv.err = context.DeadlineExceeded
+	if err := svc.RevokeAll(ctx, "admin", 3); err == nil {
+		t.Fatal("RevokeAll must report the access revoke failure")
+	}
+	if _, err := svc.Refresh(ctx, pair.RefreshToken, "d", "ip", "ua", session.Data{}); authkit.CodeOf(err) != authkit.CodeRefreshInvalid {
+		t.Fatalf("refresh must be revoked even when access revoke failed, got %v", err)
+	}
+}
