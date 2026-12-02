@@ -9,10 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `password.Blocklist` interface, `password.NewBlocklist(words...)` and `password.CommonPasswords()` (built-in offline list of very common passwords). `Service.WithBlocklist(b)` injects a custom list (applies even when `Policy.CheckBreached` is false and replaces the built-in list).
+- `Service.ValidateChange(ctx, newPw, currentEncoded, legacySalt)`: `ValidateNew` plus rejection of a new password equal to the current one (verified against the stored hash; fails closed when the hash cannot be verified).
+
 - `refresh.Service.LogoutSession(ctx, subjectType, accessToken, rawRefresh)`: logs out by access and/or refresh token. When the access session is missing, expired by idle timeout or already deleted, the subject is resolved from the refresh token (rows of another subject type are ignored) and all of the subject's refresh tokens are revoked.
 
 ### Security
 
+- `password.Service.ValidateNew` (and therefore `Hash`) now rejects passwords on the common-password list with `CodePasswordWeak` when `PasswordPolicy.CheckBreached` is true or a `Blocklist` was injected. Default policies keep `CheckBreached=false`, so existing callers are unaffected until they opt in.
 - `refresh.Service.Logout` no longer reports success when the subject cannot be determined because the access-session lookup failed (backend error) or the access delete failed; absent/idle-expired sessions are still treated as already logged out. `session.Service.Delete` now returns the `Del` error (the index entry is kept so a retry can find the token).
 - `session.Service.RevokeAll` now returns the first `Del` / index-removal / legacy-revoke error instead of always returning nil (every token is still attempted; the index entry of a token that failed to delete is kept so a retry can find it). Callers that previously ignored the result must now check it before reporting a disable/delete/password change as successful.
 - `session.Service.Get` now enforces `IdleTimeout` (failing closed when `LastActive` is zero) for legacy fallback sessions as well as primary sessions, without refreshing `LastActive` on legacy reads.

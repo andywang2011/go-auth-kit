@@ -77,7 +77,9 @@ type PasswordPolicy struct {
 	HistoryN int
 	// ExpireDays sets password expiry length after change (0 disables).
 	ExpireDays int
-	// CheckBreached enables breach-list checks when wired by the application.
+	// CheckBreached makes password.Service reject passwords on the built-in
+	// common-password list (password.CommonPasswords); inject a larger list with
+	// password.Service.WithBlocklist.
 	CheckBreached bool
 	// RejectEmptyHash fails login when stored hash is empty (admin-strict default).
 	RejectEmptyHash bool
