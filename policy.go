@@ -154,6 +154,12 @@ type MFAPolicy struct {
 	FailClosedMissingTicket     bool
 	ApplyToFederatedLogin       bool
 	TOTPEnabled                 bool
+	// MaxAttempts is the number of MFA codes evaluated per subject within
+	// AttemptWindow (zero means 10). Further attempts return CodeAccountLocked
+	// without checking the code; a successful verification resets the counter.
+	MaxAttempts int
+	// AttemptWindow is the TTL of the per-subject attempt counter (zero means 15m).
+	AttemptWindow time.Duration
 }
 
 // WebSignPolicy configures request signature verification.

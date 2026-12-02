@@ -37,6 +37,12 @@ func New(policy authkit.MFAPolicy, totpStore TotpStore, codes RecoveryStore, tic
 	if policy.TicketMaxFails <= 0 {
 		policy.TicketMaxFails = 5
 	}
+	if policy.MaxAttempts <= 0 {
+		policy.MaxAttempts = 10
+	}
+	if policy.AttemptWindow <= 0 {
+		policy.AttemptWindow = 15 * time.Minute
+	}
 	if policy.TicketConsume == "" {
 		policy.TicketConsume = authkit.TicketVerifyFirst
 	}
@@ -177,8 +183,11 @@ func (s *Service) verifyTOTP(ctx context.Context, subjectType string, subjectID 
 }
 
 // Verify checks TOTP or recovery code for an already-authenticated subject.
+// Every call first claims an attempt with one atomic INCR; once the counter
+// exceeds Policy.MaxAttempts the code is not evaluated (CodeAccountLocked).
+// Without a KV the call fails closed with CodeBusy.
 func (s *Service) Verify(ctx context.Context, subjectType string, subjectID int64, code string) error {
-	if err := s.checkBrute(ctx, subjectType, subjectID); err != nil {
+	if err := s.claimAttempt(ctx, subjectType, subjectID); err != nil {
 		return err
 	}
 	ok, err := s.verifyTOTP(ctx, subjectType, subjectID, code)
@@ -198,9 +207,6 @@ func (s *Service) Verify(ctx context.Context, subjectType string, subjectID int6
 			s.clearBrute(ctx, subjectType, subjectID)
 			return nil
 		}
-	}
-	if err := s.recordBrute(ctx, subjectType, subjectID); err != nil {
-		return err
 	}
 	return authkit.NewError(authkit.CodeMFAInvalid, "invalid mfa")
 }
@@ -279,33 +285,19 @@ func (s *Service) NeedsSetup(ctx context.Context, subjectType string, subjectID 
 	return row == nil || row.Enabled != 1, nil
 }
 
-func (s *Service) checkBrute(ctx context.Context, subjectType string, subjectID int64) error {
+// claimAttempt atomically increments the attempt counter and rejects once the
+// returned value exceeds MaxAttempts, so concurrent guesses cannot all pass a
+// stale read.
+func (s *Service) claimAttempt(ctx context.Context, subjectType string, subjectID int64) error {
 	if s.kv == nil {
-		return nil
+		return authkit.NewError(authkit.CodeBusy, "mfa kv required for brute-force limit")
 	}
-	v, err := s.kv.Get(ctx, s.attemptKey(subjectType, subjectID))
-	if err != nil {
-		return authkit.WrapError(authkit.CodeBusy, "read mfa attempts", err)
-	}
-	if len(v) == 0 {
-		return nil
-	}
-	// lock key style: if value is "lock" treat as locked — use same key with high count
-	n := 0
-	fmt.Sscanf(string(v), "%d", &n)
-	if n >= 10 {
-		return authkit.NewError(authkit.CodeAccountLocked, "mfa attempts exceeded")
-	}
-	return nil
-}
-
-func (s *Service) recordBrute(ctx context.Context, subjectType string, subjectID int64) error {
-	if s.kv == nil {
-		return nil
-	}
-	_, err := s.kv.IncrWithTTL(ctx, s.attemptKey(subjectType, subjectID), 15*time.Minute)
+	n, err := s.kv.IncrWithTTL(ctx, s.attemptKey(subjectType, subjectID), s.policy.AttemptWindow)
 	if err != nil {
 		return authkit.WrapError(authkit.CodeBusy, "record mfa attempt", err)
+	}
+	if n > int64(s.policy.MaxAttempts) {
+		return authkit.NewError(authkit.CodeAccountLocked, "mfa attempts exceeded")
 	}
 	return nil
 }

@@ -17,14 +17,12 @@ import (
 
 func testCipher(t *testing.T) mfa.Cipher {
 	t.Helper()
-	key := make([]byte, 32)
-	for i := range key {
-		key[i] = byte(i + 1)
-	}
+	key := sha256.Sum256([]byte("go-auth-kit mfa test field key"))
+	bidx := sha256.Sum256([]byte("go-auth-kit mfa test blind index key"))
 	c, err := field.New(field.Config{
-		Keys:          map[string][]byte{"v1": key},
+		Keys:          map[string][]byte{"v1": key[:]},
 		ActiveKey:     "v1",
-		BlindIndexKey: key,
+		BlindIndexKey: bidx[:],
 	})
 	if err != nil {
 		t.Fatal(err)
