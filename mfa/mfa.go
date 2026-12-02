@@ -247,8 +247,12 @@ func (s *Service) VerifyTicket(ctx context.Context, ticket, code string) (subjec
 		return "", 0, err
 	}
 	if s.policy.TicketConsume != authkit.TicketConsumeFirst {
-		if _, err := s.tickets.Consume(ctx, ticket); err != nil {
+		consumed, err := s.tickets.Consume(ctx, ticket)
+		if err != nil {
 			return "", 0, err
+		}
+		if consumed == nil || consumed.SubjectType != payload.SubjectType || consumed.SubjectID != payload.SubjectID {
+			return "", 0, ErrTicketGone
 		}
 	}
 	return payload.SubjectType, payload.SubjectID, nil

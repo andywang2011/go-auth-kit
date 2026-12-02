@@ -60,19 +60,31 @@ func (s *KVTicketStore) Get(ctx context.Context, ticket string) (*TicketPayload,
 	return &p, nil
 }
 
-// Consume gets and deletes a ticket.
+// Consume claims a ticket exactly once. The SetNX on the used-marker is the
+// atomic gate: of any number of concurrent callers one gets the payload and
+// every other caller, as well as callers with an unknown, expired or already
+// consumed ticket, gets ErrTicketGone. It never returns (nil, nil).
 func (s *KVTicketStore) Consume(ctx context.Context, ticket string) (*TicketPayload, error) {
+	p, err := s.Get(ctx, ticket)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return nil, ErrTicketGone
+	}
 	ok, err := s.KV.SetNX(ctx, s.usedKey(ticket), []byte("1"), 24*time.Hour)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
-		return nil, nil
+		return nil, ErrTicketGone
 	}
-	p, err := s.Get(ctx, ticket)
-	if err != nil || p == nil {
-		return p, err
+	if err := s.KV.Del(ctx, s.key(ticket)); err != nil {
+		return nil, err
 	}
-	_ = s.KV.Del(ctx, s.key(ticket))
 	return p, nil
 }
+
+// ErrTicketGone is returned by Consume when the ticket does not exist, expired,
+// or was already consumed by another caller.
+var ErrTicketGone = authkit.NewError(authkit.CodeMFAInvalid, "mfa ticket missing or already used")
