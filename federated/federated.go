@@ -178,7 +178,9 @@ func (s *Service) ListIdentities(ctx context.Context, subjectID int64) ([]*entit
 	return s.identities.ListBySubject(ctx, s.subject, subjectID)
 }
 
-// Unbind removes an identity; optionally blocks unbinding the last method.
+// Unbind removes one of subjectID's identities; optionally blocks unbinding the
+// last method. An identityID that does not belong to subjectID (or to this
+// service's subject type) is reported as CodeNotFound and nothing is deleted.
 func (s *Service) Unbind(ctx context.Context, subjectID, identityID int64, hasPassword bool) error {
 	if s.policy.BlockLastMethodUnbind {
 		n, err := s.identities.CountLoginMethods(ctx, s.subject, subjectID)
@@ -193,7 +195,14 @@ func (s *Service) Unbind(ctx context.Context, subjectID, identityID int64, hasPa
 			return authkit.NewError(authkit.CodeFederatedLastMethod, "cannot unbind last login method")
 		}
 	}
-	return s.identities.Delete(ctx, identityID)
+	n, err := s.identities.Delete(ctx, s.subject, subjectID, identityID)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return authkit.NewError(authkit.CodeNotFound, "identity not found")
+	}
+	return nil
 }
 
 func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Result, error) {

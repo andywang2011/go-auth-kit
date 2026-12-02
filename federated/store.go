@@ -45,6 +45,8 @@ type IdentityStore interface {
 	GetByProviderSub(ctx context.Context, subjectType, provider, providerSub string) (*entity.Identity, error)
 	GetByLinkKey(ctx context.Context, subjectType, family, linkKey string) (*entity.Identity, error)
 	ListBySubject(ctx context.Context, subjectType string, subjectID int64) ([]*entity.Identity, error)
-	Delete(ctx context.Context, id int64) error
+	// Delete removes the row matching subject_type + subject_id + id and returns
+	// the number of rows removed; 0 means no such identity for that subject.
+	Delete(ctx context.Context, subjectType string, subjectID, id int64) (int64, error)
 	CountLoginMethods(ctx context.Context, subjectType string, subjectID int64) (int, error)
 }
