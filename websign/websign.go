@@ -118,15 +118,13 @@ func (v *Verifier) verifyV2(ctx context.Context, req Request, secrets []string) 
 	if n := len(nonce); n < 16 || n > 64 {
 		return authkit.NewError(authkit.CodeWebSignInvalid, "bad nonce")
 	}
-	if err := v.consumeNonce(ctx, req.AppKey, nonce); err != nil {
-		return err
-	}
 	canon := CanonicalV2(req)
 	sig, err := hex.DecodeString(req.Sign)
 	if err != nil {
 		// allow comparing hex strings via hmac.Equal on hex form
 		sig = []byte(req.Sign)
 	}
+	matched := false
 	for _, secret := range secrets {
 		mac := sign.HMACSHA256{Key: []byte(secret)}
 		want, err := mac.Sign([]byte(canon))
@@ -135,10 +133,16 @@ func (v *Verifier) verifyV2(ctx context.Context, req Request, secrets []string) 
 		}
 		wantHex := hex.EncodeToString(want)
 		if hmac.Equal([]byte(wantHex), []byte(req.Sign)) || hmac.Equal(want, sig) {
-			return nil
+			matched = true
+			break
 		}
 	}
-	return authkit.NewError(authkit.CodeWebSignInvalid, "v2 mismatch")
+	if !matched {
+		return authkit.NewError(authkit.CodeWebSignInvalid, "v2 mismatch")
+	}
+	// The nonce is claimed only after the signature verifies, so unauthenticated
+	// requests can neither write keys nor burn a nonce a genuine client will use.
+	return v.consumeNonce(ctx, req.AppKey, nonce)
 }
 
 func (v *Verifier) consumeNonce(ctx context.Context, appKey, nonce string) error {
