@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `redisstore.KV.GetDel(ctx, key)`: atomic read-and-delete via Redis `GETDEL` (Redis >= 6.2); an absent key returns `(nil, nil)`. Applications' single-use ticket stores (S-018) type-assert for this method, so a Redis-backed `redisstore.KV` now satisfies it instead of being refused with `ErrAtomicKVRequired`.
+
 - `federated.TxRunner` and `Service.WithTx(tx)`: when set, auto-register creates the account and its identity row inside one `InTx` call, so a failed identity write rolls the new account back. Without it the two writes stay separate (previous behaviour); stores must read the transaction from the ctx handed to `fn`.
 
 - `password.Blocklist` interface, `password.NewBlocklist(words...)` and `password.CommonPasswords()` (built-in offline list of very common passwords). `Service.WithBlocklist(b)` injects a custom list (applies even when `Policy.CheckBreached` is false and replaces the built-in list).

@@ -36,6 +36,17 @@ func (k *KV) Get(ctx context.Context, key string) ([]byte, error) {
 	return b, err
 }
 
+// GetDel atomically reads and deletes key (Redis GETDEL, Redis >= 6.2) so a
+// single-use value can be consumed by exactly one caller. An absent key returns
+// (nil, nil); redis.Nil is never surfaced as an error.
+func (k *KV) GetDel(ctx context.Context, key string) ([]byte, error) {
+	b, err := k.rdb.GetDel(ctx, key).Bytes()
+	if err == redis.Nil {
+		return nil, nil
+	}
+	return b, err
+}
+
 // Set implements authkit.KV.
 func (k *KV) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
 	return k.rdb.Set(ctx, key, value, ttl).Err()
@@ -98,3 +109,9 @@ func formatFloat(f float64) string {
 }
 
 var _ authkit.KV = (*KV)(nil)
+
+// Compile-time guarantee that KV offers the atomic read-and-delete the apps'
+// single-use ticket stores type-assert for.
+var _ interface {
+	GetDel(ctx context.Context, key string) ([]byte, error)
+} = (*KV)(nil)
