@@ -220,3 +220,67 @@ func TestAutoRegisterWithoutTxStillWorks(t *testing.T) {
 		t.Fatalf("res=%+v err=%v accounts=%d", res, err, len(acc.byID))
 	}
 }
+
+// staleReadIdentity returns "not found" for the first GetByProviderSub, the
+// way a concurrent first login whose lookup ran before the winner's commit would.
+type staleReadIdentity struct {
+	*faultyIdentity
+	stale atomic.Bool
+}
+
+func (s *staleReadIdentity) GetByProviderSub(ctx context.Context, st, p, sub string) (*entity.Identity, error) {
+	if s.stale.CompareAndSwap(true, false) {
+		return nil, nil
+	}
+	return s.faultyIdentity.GetByProviderSub(ctx, st, p, sub)
+}
+
+// Two concurrent first logins can both miss the lookup. The loser's identity
+// insert hits the (provider, provider_sub) unique key (ErrIdentityExists): it
+// must roll its new account back and log in as the winner's subject.
+func TestAutoRegisterDuplicateIdentityResolvesToWinner(t *testing.T) {
+	ids := &staleReadIdentity{faultyIdentity: newFaultyIdentity()}
+	addIdentity(t, ids.MemIdentity, authkit.SubjectMember, 500, "sub-race")
+	acc := newFaultyAccounts()
+	tx := &fakeTx{acc: acc}
+	svc := newResolveSvc(&provider.Profile{Provider: "google", Subject: "sub-race"}, ids, acc).WithTx(tx)
+
+	ids.stale.Store(true)
+	res, err := native(svc, "google")
+	if err != nil || res == nil {
+		t.Fatalf("res=%+v err=%v, want the winner's subject", res, err)
+	}
+	if res.SubjectID != 500 || res.IsNew {
+		t.Fatalf("res=%+v, want existing subject 500 and IsNew=false", res)
+	}
+	if len(acc.byID) != 0 {
+		t.Fatalf("loser's account survived: %+v", acc.byID)
+	}
+	rows, _ := ids.MemIdentity.ListBySubject(context.Background(), authkit.SubjectMember, 500)
+	if len(rows) != 1 {
+		t.Fatalf("identity rows for subject 500 = %d, want 1", len(rows))
+	}
+}
+
+// A duplicate that cannot be resolved by re-reading is still an error, never a success.
+func TestAutoRegisterDuplicateWithoutWinnerIsError(t *testing.T) {
+	ids := newFaultyIdentity()
+	ids.createErr = federated.ErrIdentityExists
+	acc := newFaultyAccounts()
+	svc := newResolveSvc(&provider.Profile{Provider: "google", Subject: "sub-x"}, ids, acc)
+	res, err := native(svc, "google")
+	if !errors.Is(err, federated.ErrIdentityExists) || res != nil {
+		t.Fatalf("res=%+v err=%v, want ErrIdentityExists", res, err)
+	}
+}
+
+func TestMemIdentityEnforcesProviderSubUniqueness(t *testing.T) {
+	ids := federated.NewMemIdentity()
+	addIdentity(t, ids, authkit.SubjectMember, 1, "dup")
+	_, err := ids.Create(context.Background(), &entity.Identity{
+		SubjectType: authkit.SubjectMember, SubjectID: 2, Provider: "google", ProviderFamily: "google", ProviderSub: "dup",
+	})
+	if !errors.Is(err, federated.ErrIdentityExists) {
+		t.Fatalf("err=%v, want ErrIdentityExists", err)
+	}
+}

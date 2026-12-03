@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `federated.ErrIdentityExists`: `IdentityStore.Create` must return it when the `(subject_type, provider, provider_sub)` unique key is taken. Auto-register uses it to resolve concurrent first logins: the loser (its account rolled back when `WithTx` is set) re-reads and signs in as the winner's subject instead of creating a second account. `MemIdentity.Create` now enforces that uniqueness. **Breaking for `IdentityStore` implementers:** a duplicate must be reported as `ErrIdentityExists` (and the table must have the unique index) for the race to resolve; any other error is returned to the caller as before.
+
 - `redisstore.KV.GetDel(ctx, key)`: atomic read-and-delete via Redis `GETDEL` (Redis >= 6.2); an absent key returns `(nil, nil)`. Applications' single-use ticket stores (S-018) type-assert for this method, so a Redis-backed `redisstore.KV` now satisfies it instead of being refused with `ErrAtomicKVRequired`.
 
 - `federated.TxRunner` and `Service.WithTx(tx)`: when set, auto-register creates the account and its identity row inside one `InTx` call, so a failed identity write rolls the new account back. Without it the two writes stay separate (previous behaviour); stores must read the transaction from the ctx handed to `fn`.

@@ -24,6 +24,11 @@ func NewMemIdentity() *MemIdentity {
 func (m *MemIdentity) Create(_ context.Context, row *entity.Identity) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for _, existing := range m.byID {
+		if existing.SubjectType == row.SubjectType && existing.Provider == row.Provider && existing.ProviderSub == row.ProviderSub {
+			return 0, ErrIdentityExists
+		}
+	}
 	id := m.next
 	m.next++
 	cp := *row

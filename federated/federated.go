@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -283,6 +284,18 @@ func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Re
 			err = s.tx.InTx(ctx, create)
 		} else {
 			err = create(ctx)
+		}
+		if errors.Is(err, ErrIdentityExists) {
+			// A concurrent first login won the unique key. Our account was rolled
+			// back (with WithTx); sign in as the winner instead.
+			winner, gerr := s.identities.GetByProviderSub(ctx, s.subject, prof.Provider, prof.Subject)
+			if gerr != nil {
+				return nil, gerr
+			}
+			if winner == nil {
+				return nil, err
+			}
+			return &Result{SubjectType: winner.SubjectType, SubjectID: winner.SubjectID, Profile: prof}, nil
 		}
 		if err != nil {
 			return nil, err

@@ -2,6 +2,7 @@ package federated
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/andywang2011/go-auth-kit/entity"
@@ -39,7 +40,14 @@ type BindTicketStore interface {
 	Take(ctx context.Context, ticket string) (*BindTicket, error)
 }
 
-// IdentityStore persists auth_identity rows.
+// ErrIdentityExists is what IdentityStore.Create must return (wrapped is fine)
+// when the (subject_type, provider, provider_sub) unique key is already taken.
+// Service uses it to resolve concurrent first logins: the loser re-reads and
+// signs in as the winner's subject instead of failing or creating a second account.
+var ErrIdentityExists = errors.New("federated: identity already exists")
+
+// IdentityStore persists auth_identity rows. Create must enforce uniqueness of
+// (subject_type, provider, provider_sub) and report a violation as ErrIdentityExists.
 type IdentityStore interface {
 	Create(ctx context.Context, row *entity.Identity) (int64, error)
 	GetByProviderSub(ctx context.Context, subjectType, provider, providerSub string) (*entity.Identity, error)
