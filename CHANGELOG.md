@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `gormstore.TxRunner` / `NewTxRunner(db)` (implements `federated.TxRunner`) and `DBFromContext(ctx, fallback)`: run "create account + write identity" in one GORM transaction; participating stores read the transaction from ctx with `DBFromContext`.
+
 - `federated`: the email-match branch (bind ticket for an existing account) now requires `Profile.EmailVerified`. An unverified email no longer matches an existing account and is not written to a newly auto-registered account. **Behaviour change** for providers that do not set `EmailVerified`.
 
 - `federated.ErrIdentityExists`: `IdentityStore.Create` must return it when the `(subject_type, provider, provider_sub)` unique key is taken. Auto-register uses it to resolve concurrent first logins: the loser (its account rolled back when `WithTx` is set) re-reads and signs in as the winner's subject instead of creating a second account. `MemIdentity.Create` now enforces that uniqueness. **Breaking for `IdentityStore` implementers:** a duplicate must be reported as `ErrIdentityExists` (and the table must have the unique index) for the race to resolve; any other error is returned to the caller as before.
