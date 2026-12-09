@@ -147,7 +147,7 @@ func TestResolveLoginEmailLookupErrorDoesNotRegister(t *testing.T) {
 	ids := newFaultyIdentity()
 	acc := newFaultyAccounts()
 	acc.byIdent["a@x.com"] = &authkit.Account{ID: 99, Email: "a@x.com"}
-	svc := newResolveSvc(&provider.Profile{Provider: "google", Subject: "sub-9", Email: "a@x.com"}, ids, acc)
+	svc := newResolveSvc(&provider.Profile{Provider: "google", Subject: "sub-9", Email: "a@x.com", EmailVerified: true}, ids, acc)
 
 	acc.findErr = errDB
 	res, err := native(svc, "google")

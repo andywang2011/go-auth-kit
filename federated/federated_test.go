@@ -110,7 +110,7 @@ func TestFirstLoginAutoRegister(t *testing.T) {
 func TestEmailCollisionBindRequired(t *testing.T) {
 	accounts := newAccounts()
 	accounts.byIdent["a@x.com"] = &authkit.Account{ID: 99, Email: "a@x.com"}
-	svc := newSvc(t, &provider.Profile{Provider: "google", Subject: "sub2", Email: "a@x.com"}, accounts)
+	svc := newSvc(t, &provider.Profile{Provider: "google", Subject: "sub2", Email: "a@x.com", EmailVerified: true}, accounts)
 	ctx := context.Background()
 	_, state, err := svc.Authorize(ctx, "google", "login", 0, "https://app/cb")
 	if err != nil {
@@ -198,5 +198,31 @@ func TestLinkKeyMerge(t *testing.T) {
 	res2, err := svc2.Callback(ctx, state, "code")
 	if err != nil || res2.SubjectID != res.SubjectID {
 		t.Fatalf("link merge: %+v %+v %v", res, res2, err)
+	}
+}
+
+// T1-1-followup S-104: 邮箱匹配只信 IdP 已验证的邮箱；未验证的邮箱不能触发绑定票据，
+// 也不能作为新账号的邮箱写入（否则可抢占他人邮箱）。
+func TestUnverifiedEmailDoesNotMatchExistingAccount(t *testing.T) {
+	accounts := newAccounts()
+	accounts.byIdent["a@x.com"] = &authkit.Account{ID: 99, Email: "a@x.com"}
+	svc := newSvc(t, &provider.Profile{Provider: "google", Subject: "sub-unv", Email: "a@x.com", EmailVerified: false}, accounts)
+	ctx := context.Background()
+	_, state, err := svc.Authorize(ctx, "google", "login", 0, "https://app/cb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Callback(ctx, state, "code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.BindTicket != "" {
+		t.Fatal("unverified email must not produce a bind ticket for the existing account")
+	}
+	if !res.IsNew || res.SubjectID == 99 {
+		t.Fatalf("unverified email must provision a separate account, got %+v", res)
+	}
+	if got := accounts.byID[res.SubjectID].Email; got != "" {
+		t.Fatalf("new account must not claim the unverified email, got %q", got)
 	}
 }

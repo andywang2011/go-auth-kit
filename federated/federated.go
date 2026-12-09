@@ -249,7 +249,8 @@ func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Re
 			return &Result{SubjectType: existing.SubjectType, SubjectID: existing.SubjectID, Profile: prof}, nil
 		}
 	}
-	if prof.Email != "" && s.accounts != nil {
+	// 只信 IdP 已验证的邮箱：未验证的邮箱不能用来匹配已有账号。
+	if prof.Email != "" && prof.EmailVerified && s.accounts != nil {
 		acc, err := s.accounts.FindByIdentifier(ctx, s.subject, strings.ToLower(prof.Email))
 		if err != nil {
 			return nil, err
@@ -352,10 +353,14 @@ func (s *Service) issueBindTicket(ctx context.Context, prof *provider.Profile) (
 }
 
 func profileMap(p *provider.Profile) map[string]any {
+	email := p.Email
+	if !p.EmailVerified {
+		email = "" // 未验证的邮箱不写入新账号，避免抢占他人邮箱
+	}
 	return map[string]any{
 		"provider": p.Provider,
 		"subject":  p.Subject,
-		"email":    p.Email,
+		"email":    email,
 		"nickname": p.Nickname,
 		"avatar":   p.Avatar,
 		"link_key": p.LinkKey,
