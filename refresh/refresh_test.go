@@ -282,6 +282,57 @@ func TestLogoutSessionRevokesRefreshWhenAccessExpiredByIdle(t *testing.T) {
 	}
 }
 
+// S-087 (T1-2): the access session expired by idle timeout and the client sends
+// only the access token (no refresh cookie reached the API). The subject must be
+// remembered before the idle check deletes the access key, so the subject's
+// refresh tokens are still revoked.
+func TestLogoutSessionAccessOnlyAfterIdleTimeoutRevokesRefresh(t *testing.T) {
+	policy := authkit.AdminPolicy().Session
+	policy.IdleTimeout = 10 * time.Minute
+	clock := &testClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	kv := memstore.NewKV()
+	db := memstore.NewStore()
+	sess := session.New(kv, policy, clock, nil)
+	svc := refresh.New(refresh.NewMemStore(db), sess, policy, clock, nil, nil)
+	ctx := context.Background()
+
+	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 5, LastActive: clock.t}, true, "d", "ip", "ua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.t = clock.t.Add(11 * time.Minute)
+
+	if err := svc.LogoutSession(ctx, "admin", pair.AccessToken, ""); err != nil {
+		t.Fatalf("LogoutSession: %v", err)
+	}
+	if _, err := svc.Refresh(ctx, pair.RefreshToken, "d", "ip", "ua", session.Data{}); authkit.CodeOf(err) != authkit.CodeRefreshInvalid {
+		t.Fatalf("refresh must be revoked after access-only logout of an idle-expired session, got %v", err)
+	}
+}
+
+// S-087 (T1-2): the older Logout(subjectID=0) has the same idle-timeout path.
+func TestLogoutAccessOnlyAfterIdleTimeoutRevokesRefresh(t *testing.T) {
+	policy := authkit.AdminPolicy().Session
+	policy.IdleTimeout = 10 * time.Minute
+	policy.LogoutScope = authkit.LogoutAll
+	clock := &testClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	sess := session.New(memstore.NewKV(), policy, clock, nil)
+	svc := refresh.New(refresh.NewMemStore(memstore.NewStore()), sess, policy, clock, nil, nil)
+	ctx := context.Background()
+
+	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 6, LastActive: clock.t}, true, "d", "ip", "ua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.t = clock.t.Add(11 * time.Minute)
+	if err := svc.Logout(ctx, "admin", pair.AccessToken, 0); err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+	if _, err := svc.Refresh(ctx, pair.RefreshToken, "d", "ip", "ua", session.Data{}); authkit.CodeOf(err) != authkit.CodeRefreshInvalid {
+		t.Fatalf("refresh must be revoked, got %v", err)
+	}
+}
+
 // S-087: no access token at all, only the refresh token.
 func TestLogoutSessionWithRefreshOnly(t *testing.T) {
 	svc, _, _ := newSvc(t, authkit.AdminPolicy().Session, nil)

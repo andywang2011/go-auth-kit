@@ -9,9 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Behaviour change (S-087):** `refresh.Service.Logout` and `LogoutSession` now read the access session with the new `session.Service.Peek` before deleting it. An access token whose session has already gone idle still identifies its subject, so the subject's refresh tokens are revoked even when the client sends only the access token (previously the idle check deleted the key, the subject was lost and logout reported success while every refresh token stayed valid). A backend error while reading the access session, including a legacy-store error during the `legacy_compat_until` window, is now returned instead of being logged and treated as "no session".
+
 - **Behaviour change:** `AdminPolicy().Lockout.RedisDegrade` now defaults to `fail_closed` (was `captcha_only`): when the lockout state cannot be read the admin login is refused instead of continuing on the captcha alone. `MemberPolicy()` stays `captcha_only`. To keep the old behaviour set `Lockout.RedisDegrade = RedisDegradeCaptchaOnly` explicitly.
 
 ### Added
+
+- `session.Service.Peek(ctx, subjectType, rawToken)`: reads a stored session without the idle-timeout check and without deleting or touching it. For logout paths only; never use it to authenticate a request.
 
 - `gormstore.TxRunner` / `NewTxRunner(db)` (implements `federated.TxRunner`) and `DBFromContext(ctx, fallback)`: run "create account + write identity" in one GORM transaction; participating stores read the transaction from ctx with `DBFromContext`.
 

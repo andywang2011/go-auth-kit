@@ -123,6 +123,31 @@ func TestIdleTimeout(t *testing.T) {
 	}
 }
 
+// Peek ignores the idle timeout and never deletes, so logout can still learn the
+// subject of an idle-expired access token (S-087).
+func TestPeekIgnoresIdleTimeoutAndKeepsKey(t *testing.T) {
+	kv := memstore.NewKV()
+	clock := &fixedClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	p := authkit.AdminPolicy().Session
+	p.IdleTimeout = 30 * time.Minute
+	svc := session.New(kv, p, clock, nil)
+	ctx := context.Background()
+	tok, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 7, LastActive: clock.t})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.t = clock.t.Add(31 * time.Minute)
+	for i := 0; i < 2; i++ {
+		got, err := svc.Peek(ctx, "admin", tok)
+		if err != nil || got == nil || got.SubjectID != 7 {
+			t.Fatalf("peek %d: got %+v, %v", i, got, err)
+		}
+	}
+	if got, err := svc.Peek(ctx, "admin", "missing"); err != nil || got != nil {
+		t.Fatalf("missing token: got %+v, %v", got, err)
+	}
+}
+
 func TestIndexBestEffort(t *testing.T) {
 	p := authkit.MemberPolicy().Session
 	if p.IndexFailureMode != authkit.IndexBestEffort {

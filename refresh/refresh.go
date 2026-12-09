@@ -243,18 +243,18 @@ func (s *Service) handleReuse(ctx context.Context, row *entity.RefreshToken, ip,
 
 // Logout deletes access and optionally revokes all refresh tokens.
 //
-// When subjectID is 0 the subject is read from the access session. If that
-// lookup fails for a reason other than the session being absent or expired, the
-// error is returned instead of reporting success; use LogoutSession to also
+// When subjectID is 0 the subject is read from the access session, including a
+// session that has already gone idle (read with session.Peek before deleting).
+// If that lookup fails because of a backend error, the error is returned instead
+// of reporting success; use LogoutSession to also
 // identify the subject through the refresh token.
 func (s *Service) Logout(ctx context.Context, subjectType, accessToken string, subjectID int64) error {
 	var sess *session.Data
 	var lookupErr error
 	if s.sessions != nil && accessToken != "" {
-		sess, lookupErr = s.sessions.Get(ctx, subjectType, accessToken)
-		if lookupErr != nil && authkit.CodeOf(lookupErr) == authkit.CodeTokenExpired {
-			lookupErr = nil
-		}
+		// Peek, not Get: Get deletes an idle-expired session and returns nil, which
+		// would lose the subject and leave its refresh tokens alive (S-087).
+		sess, lookupErr = s.sessions.Peek(ctx, subjectType, accessToken)
 		if sess != nil && subjectID == 0 {
 			subjectID = sess.SubjectID
 		}
@@ -291,8 +291,10 @@ func (s *Service) LogoutSession(ctx context.Context, subjectType, accessToken, r
 	subjects := map[int64]struct{}{}
 	var family string
 	if s.sessions != nil && accessToken != "" {
-		sess, err := s.sessions.Get(ctx, subjectType, accessToken)
-		if err != nil && authkit.CodeOf(err) != authkit.CodeTokenExpired {
+		// Peek, not Get: remember the subject even when the access session has
+		// gone idle, before Delete removes it (S-087).
+		sess, err := s.sessions.Peek(ctx, subjectType, accessToken)
+		if err != nil {
 			first = err
 		}
 		if sess != nil {

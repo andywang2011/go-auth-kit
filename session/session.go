@@ -172,6 +172,37 @@ func (s *Service) Get(ctx context.Context, subjectType, rawToken string) (*Data,
 	return &data, nil
 }
 
+// Peek reads the stored session for rawToken without applying the idle timeout
+// and without deleting or touching anything. It is meant for logout paths that
+// must learn the subject (and family) of an access token even when that token
+// has already gone idle, before Get or Delete removes it. Never use it to
+// authenticate a request: an idle-expired session is returned as-is.
+// A missing token returns (nil, nil).
+func (s *Service) Peek(ctx context.Context, subjectType, rawToken string) (*Data, error) {
+	raw, err := s.kv.Get(ctx, tokenKey(s.policy.KeyPrefix, subjectType, HashToken(rawToken)))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		if !s.legacyActive() {
+			return nil, nil
+		}
+		data, err := s.legacy.Get(ctx, subjectType, rawToken)
+		if err != nil {
+			return nil, err
+		}
+		if data != nil {
+			data.Legacy = true
+		}
+		return data, nil
+	}
+	var data Data
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, authkit.WrapError(authkit.CodeInternal, "unmarshal session", err)
+	}
+	return &data, nil
+}
+
 // Touch updates last_active at most once per minute.
 func (s *Service) Touch(ctx context.Context, subjectType, rawToken string, data *Data) error {
 	if data == nil {
