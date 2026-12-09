@@ -106,7 +106,7 @@ type LockoutPolicy struct {
 	ByIP bool
 	// Scopes lists lockout subject namespaces (e.g. "login", "pwd_reset").
 	Scopes []string
-	// RedisDegrade selects behavior when Redis errors (default captcha_only).
+	// RedisDegrade selects behavior when Redis errors (default fail_closed for AdminPolicy, captcha_only for MemberPolicy).
 	// fail_closed: lockout.IsLocked reports locked=true on KV errors.
 	// captcha_only: IsLocked reports locked=false with the error; callers must
 	// require a captcha before evaluating credentials.
@@ -210,7 +210,7 @@ func AdminPolicy() Policy {
 			LockDuration: 15 * time.Minute,
 			ByIP:         false,
 			Scopes:       []string{"login"},
-			RedisDegrade: RedisDegradeCaptchaOnly,
+			RedisDegrade: RedisDegradeFailClosed,
 			KeyPrefix:    "pro:admin:",
 		},
 		Captcha: CaptchaPolicy{

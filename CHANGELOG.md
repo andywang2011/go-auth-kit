@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Behaviour change:** `AdminPolicy().Lockout.RedisDegrade` now defaults to `fail_closed` (was `captcha_only`): when the lockout state cannot be read the admin login is refused instead of continuing on the captcha alone. `MemberPolicy()` stays `captcha_only`. To keep the old behaviour set `Lockout.RedisDegrade = RedisDegradeCaptchaOnly` explicitly.
+
 ### Added
 
 - `gormstore.TxRunner` / `NewTxRunner(db)` (implements `federated.TxRunner`) and `DBFromContext(ctx, fallback)`: run "create account + write identity" in one GORM transaction; participating stores read the transaction from ctx with `DBFromContext`.
