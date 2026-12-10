@@ -68,9 +68,6 @@ func newRaw(n int) (raw, hash string, err error) {
 		return "", "", err
 	}
 	raw = hex.EncodeToString(b)
-	if len(raw) > n {
-		raw = raw[:n]
-	}
 	return raw, hashToken(raw), nil
 }
 
