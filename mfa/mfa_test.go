@@ -44,7 +44,7 @@ func TestSetupEnableVerifyTicket(t *testing.T) {
 	}
 	// secret_enc must decrypt
 	row, _ := db.GetMFATOTP(ctx, "admin", 1)
-	plain, err := testCipher(t).Decrypt(row.SecretEnc)
+	plain, err := testCipher(t).Decrypt(row.SecretEnc, field.Context("auth_mfa_totp.secret", "admin", "1"))
 	if err != nil || string(plain) != secret {
 		t.Fatalf("decrypt: %s err=%v", plain, err)
 	}

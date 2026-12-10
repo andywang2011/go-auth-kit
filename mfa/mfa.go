@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	authkit "github.com/andywang2011/go-auth-kit"
 	"github.com/andywang2011/go-auth-kit/entity"
+	"github.com/andywang2011/go-crypto/field"
 	"github.com/pquerna/otp/totp"
 )
 
@@ -93,7 +95,7 @@ func (s *Service) Setup(ctx context.Context, subjectType string, subjectID int64
 	if err != nil {
 		return "", "", authkit.WrapError(authkit.CodeInternal, "totp generate", err)
 	}
-	enc, err := s.cipher.Encrypt([]byte(key.Secret()))
+	enc, err := s.cipher.Encrypt([]byte(key.Secret()), secretAAD(subjectType, subjectID))
 	if err != nil {
 		return "", "", authkit.WrapError(authkit.CodeInternal, "encrypt secret", err)
 	}
@@ -159,7 +161,7 @@ func (s *Service) verifyTOTP(ctx context.Context, subjectType string, subjectID 
 	if err != nil || row == nil || row.SecretEnc == "" {
 		return false, err
 	}
-	plain, err := s.cipher.Decrypt(row.SecretEnc)
+	plain, err := s.cipher.Decrypt(row.SecretEnc, secretAAD(subjectType, subjectID))
 	if err != nil {
 		return false, authkit.WrapError(authkit.CodeInternal, "decrypt secret", err)
 	}
@@ -326,4 +328,10 @@ func (s *Service) markTOTPUsed(ctx context.Context, subjectType string, subjectI
 		return authkit.NewError(authkit.CodeMFAInvalid, "totp code reused")
 	}
 	return nil
+}
+
+// secretAAD binds a TOTP secret to its owner, so a ciphertext copied onto
+// another subject's row does not decrypt.
+func secretAAD(subjectType string, subjectID int64) string {
+	return field.Context("auth_mfa_totp.secret", subjectType, strconv.FormatInt(subjectID, 10))
 }
