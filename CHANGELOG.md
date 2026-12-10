@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (S-019):** `token.Client` no longer issues or accepts tokens that never expire. `Sign` with `ttl <= 0` returns `token.ErrInvalidTTL` (even when the claims already carry `exp`), and `Parse` rejects tokens without `exp`. Previously issued tokens without `exp` stop working.
+
+- **Behaviour change (S-019):** when `Config.RevocationStore` is set, `Sign` always adds a `jti` and `Parse` rejects tokens without one, whatever `IncludeJTI` says. `Revoke` on an expired token now ignores only `exp`; issuer, audience and `nbf` are still checked.
+
 - **Behaviour change (S-087):** `refresh.Service.Logout` and `LogoutSession` now read the access session with the new `session.Service.Peek` before deleting it. An access token whose session has already gone idle still identifies its subject, so the subject's refresh tokens are revoked even when the client sends only the access token (previously the idle check deleted the key, the subject was lost and logout reported success while every refresh token stayed valid). A backend error while reading the access session, including a legacy-store error during the `legacy_compat_until` window, is now returned instead of being logged and treated as "no session".
 
 - **Behaviour change:** `AdminPolicy().Lockout.RedisDegrade` now defaults to `fail_closed` (was `captcha_only`): when the lockout state cannot be read the admin login is refused instead of continuing on the captcha alone. `MemberPolicy()` stays `captcha_only`. To keep the old behaviour set `Lockout.RedisDegrade = RedisDegradeCaptchaOnly` explicitly.

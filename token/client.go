@@ -9,16 +9,22 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	jwtlib "github.com/golang-jwt/jwt/v5"
 )
 
+// ErrInvalidTTL is returned by Sign when ttl is not positive.
+var ErrInvalidTTL = errors.New("token: ttl must be positive")
+
 // Client signs and parses JWTs without exposing *jwt.Token.
 type Client interface {
 	// Sign produces a compact JWT for claims with ttl (sets exp/iat when unset).
+	// ttl must be positive, otherwise Sign returns ErrInvalidTTL.
 	Sign(ctx context.Context, claims Claims, ttl time.Duration) (string, error)
-	// Parse validates tokenStr and returns claims. Checks RevocationStore when configured.
+	// Parse validates tokenStr and returns claims. Tokens without "exp" are rejected.
+	// When a RevocationStore is configured, tokens without "jti" are rejected too.
 	Parse(ctx context.Context, tokenStr string) (Claims, error)
 	// Revoke marks the token's jti as revoked when a RevocationStore is configured.
 	Revoke(ctx context.Context, tokenStr string, ttl time.Duration) error
@@ -46,7 +52,10 @@ func NewClient(cfg Config) (Client, error) {
 	}
 
 	c := &client{cfg: cfg, alg: alg}
-	opts := []jwtlib.ParserOption{jwtlib.WithValidMethods([]string{string(alg)})}
+	opts := []jwtlib.ParserOption{
+		jwtlib.WithValidMethods([]string{string(alg)}),
+		jwtlib.WithExpirationRequired(),
+	}
 	if cfg.Leeway > 0 {
 		opts = append(opts, jwtlib.WithLeeway(cfg.Leeway))
 	}
@@ -113,6 +122,9 @@ func (c *client) Sign(ctx context.Context, claims Claims, ttl time.Duration) (st
 	if c.signKey == nil {
 		return "", errors.New("token: signing key not configured")
 	}
+	if ttl <= 0 {
+		return "", ErrInvalidTTL
+	}
 	if claims == nil {
 		claims = Claims{}
 	}
@@ -121,7 +133,7 @@ func (c *client) Sign(ctx context.Context, claims Claims, ttl time.Duration) (st
 	for k, v := range claims {
 		out[k] = v
 	}
-	if err := setRegisteredDefaults(out, c.cfg.Issuer, c.cfg.Audience, ttl, c.cfg.IncludeJTI, newJTI); err != nil {
+	if err := setRegisteredDefaults(out, c.cfg.Issuer, c.cfg.Audience, ttl, c.cfg.IncludeJTI || c.cfg.RevocationStore != nil, newJTI); err != nil {
 		return "", err
 	}
 	tok := jwtlib.NewWithClaims(c.method, out.toMapClaims())
@@ -164,14 +176,17 @@ func (c *client) Parse(ctx context.Context, tokenStr string) (Claims, error) {
 	}
 	claims := claimsFromMap(mc)
 	if store := c.cfg.RevocationStore; store != nil {
-		if jti := claims.ID(); jti != "" {
-			revoked, err := store.IsRevoked(ctx, jti)
-			if err != nil {
-				return nil, fmt.Errorf("token: revocation check: %w", err)
-			}
-			if revoked {
-				return nil, errors.New("token: revoked")
-			}
+		jti := claims.ID()
+		if jti == "" {
+			// A token that cannot be revoked must not pass a revocation check.
+			return nil, errors.New("token: missing jti")
+		}
+		revoked, err := store.IsRevoked(ctx, jti)
+		if err != nil {
+			return nil, fmt.Errorf("token: revocation check: %w", err)
+		}
+		if revoked {
+			return nil, errors.New("token: revoked")
 		}
 	}
 	return claims, nil
@@ -196,6 +211,8 @@ func (c *client) Revoke(ctx context.Context, tokenStr string, ttl time.Duration)
 	return c.cfg.RevocationStore.Revoke(ctx, jti, ttl)
 }
 
+// parseIgnoreExpiry verifies the signature and every configured claim check
+// except expiry, so that an expired token can still be revoked.
 func (c *client) parseIgnoreExpiry(ctx context.Context, tokenStr string) (Claims, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -211,6 +228,12 @@ func (c *client) parseIgnoreExpiry(ctx context.Context, tokenStr string) (Claims
 	mc, ok := parsed.Claims.(jwtlib.MapClaims)
 	if !ok {
 		return nil, errors.New("token: unexpected claims type")
+	}
+	// Validate a copy whose exp is in the future; iss, aud and nbf still apply.
+	check := maps.Clone(mc)
+	check["exp"] = float64(time.Now().Add(time.Hour).Unix())
+	if err := jwtlib.NewValidator(c.parseOpts...).Validate(check); err != nil {
+		return nil, mapParseErr(err)
 	}
 	return claimsFromMap(mc), nil
 }

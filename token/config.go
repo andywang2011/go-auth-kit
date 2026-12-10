@@ -44,8 +44,10 @@ type Config struct {
 	// Leeway is clock skew tolerance for exp/nbf/iat (jwt.WithLeeway).
 	Leeway time.Duration
 	// IncludeJTI, when true, sets a random "jti" on Sign when the claim is empty.
+	// It is implied when RevocationStore is set.
 	IncludeJTI bool
-	// RevocationStore, when set, rejects tokens whose "jti" is revoked on Parse.
+	// RevocationStore, when set, rejects tokens on Parse whose "jti" is revoked
+	// or missing.
 	RevocationStore RevocationStore
 }
 
