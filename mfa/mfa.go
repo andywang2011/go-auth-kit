@@ -113,6 +113,9 @@ func (s *Service) Setup(ctx context.Context, subjectType string, subjectID int64
 
 // Enable verifies a TOTP code, marks enabled, and issues recovery codes.
 func (s *Service) Enable(ctx context.Context, subjectType string, subjectID int64, code string) (recovery []string, err error) {
+	if !s.policy.TOTPEnabled {
+		return nil, authkit.NewError(authkit.CodeForbidden, "totp disabled")
+	}
 	ok, err := s.verifyTOTP(ctx, subjectType, subjectID, code)
 	if err != nil {
 		return nil, err
