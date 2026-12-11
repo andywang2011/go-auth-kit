@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- S-022: **breaking** — `session.LegacyStore`, `session.WithLegacy` and `session.Data.Legacy` are removed. Only hashed session keys are read.
+
 ### Changed
 
 - **Breaking (S-018):** `federated.KVStateStore.Take` and `KVBindTicketStore.Take` consume with `GetDel`, so a state or bind ticket is handed out once. A KV without `GetDel` gets `federated.ErrAtomicKVRequired` (`redisstore.KV` and `memstore.KV` have it). `BindConfirm` returns store errors as they are instead of "bind ticket invalid".

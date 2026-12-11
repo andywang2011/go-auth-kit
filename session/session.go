@@ -17,14 +17,6 @@ type Data struct {
 	FamilyID    string         `json:"family_id,omitempty"`
 	LastActive  time.Time      `json:"last_active"`
 	Profile     map[string]any `json:"profile,omitempty"`
-	Legacy      bool           `json:"-"`
-}
-
-// LegacyStore bridges one access-TTL of reads/deletes to old raw-token keys.
-type LegacyStore interface {
-	Get(ctx context.Context, subjectType, rawToken string) (*Data, error)
-	Delete(ctx context.Context, subjectType, rawToken string) error
-	RevokeAll(ctx context.Context, subjectType string, subjectID int64) error
 }
 
 // Option customizes a Service.
@@ -32,12 +24,10 @@ type Option func(*Service)
 
 // Service stores access sessions in KV.
 type Service struct {
-	kv          authkit.KV
-	policy      authkit.SessionPolicy
-	clock       authkit.Clock
-	log         authkit.Logger
-	legacy      LegacyStore
-	legacyUntil time.Time
+	kv     authkit.KV
+	policy authkit.SessionPolicy
+	clock  authkit.Clock
+	log    authkit.Logger
 }
 
 // New constructs a session Service.
@@ -67,14 +57,6 @@ func New(kv authkit.KV, policy authkit.SessionPolicy, clock authkit.Clock, log a
 		}
 	}
 	return svc
-}
-
-// WithLegacy enables a temporary fallback to legacy raw-token session keys.
-func WithLegacy(store LegacyStore, until time.Time) Option {
-	return func(s *Service) {
-		s.legacy = store
-		s.legacyUntil = until
-	}
 }
 
 func randomToken(n int) (string, error) {
@@ -140,24 +122,7 @@ func (s *Service) Get(ctx context.Context, subjectType, rawToken string) (*Data,
 		return nil, err
 	}
 	if len(raw) == 0 {
-		if !s.legacyActive() {
-			return nil, nil
-		}
-		data, err := s.legacy.Get(ctx, subjectType, rawToken)
-		if err != nil {
-			s.log.Warn("legacy session get failed", "err", err, "subject_type", subjectType)
-			return nil, nil
-		}
-		if data != nil {
-			data.Legacy = true
-			if s.policy.IdleTimeout > 0 {
-				if data.LastActive.IsZero() || s.clock.Now().Sub(data.LastActive) > s.policy.IdleTimeout {
-					_ = s.Delete(ctx, subjectType, rawToken)
-					return nil, authkit.NewError(authkit.CodeTokenExpired, "idle timeout")
-				}
-			}
-		}
-		return data, nil
+		return nil, nil
 	}
 	var data Data
 	if err := json.Unmarshal(raw, &data); err != nil {
@@ -184,17 +149,7 @@ func (s *Service) Peek(ctx context.Context, subjectType, rawToken string) (*Data
 		return nil, err
 	}
 	if len(raw) == 0 {
-		if !s.legacyActive() {
-			return nil, nil
-		}
-		data, err := s.legacy.Get(ctx, subjectType, rawToken)
-		if err != nil {
-			return nil, err
-		}
-		if data != nil {
-			data.Legacy = true
-		}
-		return data, nil
+		return nil, nil
 	}
 	var data Data
 	if err := json.Unmarshal(raw, &data); err != nil {
@@ -206,9 +161,6 @@ func (s *Service) Peek(ctx context.Context, subjectType, rawToken string) (*Data
 // Touch updates last_active at most once per minute.
 func (s *Service) Touch(ctx context.Context, subjectType, rawToken string, data *Data) error {
 	if data == nil {
-		return nil
-	}
-	if data.Legacy {
 		return nil
 	}
 	now := s.clock.Now()
@@ -240,11 +192,6 @@ func (s *Service) Delete(ctx context.Context, subjectType, rawToken string) erro
 	if err := s.kv.Del(ctx, key); err != nil {
 		// Keep the index entry so a retry can still find the token.
 		return err
-	}
-	if s.legacyActive() {
-		if err := s.legacy.Delete(ctx, subjectType, rawToken); err != nil {
-			s.log.Warn("legacy session delete failed", "err", err, "subject_type", subjectType)
-		}
 	}
 	if len(raw) == 0 {
 		return nil
@@ -294,22 +241,10 @@ func (s *Service) RevokeAll(ctx context.Context, subjectType string, subjectID i
 			first = err
 		}
 	}
-	if s.legacyActive() {
-		if err := s.legacy.RevokeAll(ctx, subjectType, subjectID); err != nil {
-			s.log.Warn("legacy session revoke-all failed", "err", err, "subject_type", subjectType, "subject_id", subjectID)
-			if first == nil {
-				first = err
-			}
-		}
-	}
 	return first
 }
 
 // AccessTTLSeconds returns ExpiresIn for token pairs.
 func (s *Service) AccessTTLSeconds() int64 {
 	return int64(s.policy.AccessTTL.Seconds())
-}
-
-func (s *Service) legacyActive() bool {
-	return s.legacy != nil && !s.legacyUntil.IsZero() && s.clock.Now().Before(s.legacyUntil)
 }
