@@ -1,9 +1,9 @@
 github.com/alicebob/miniredis/v2 v2.40.0 h1:6IgTQbvm2JiMYZ8yur/acNJzVjtSOWCelxXbk/LUBXc=
 github.com/alicebob/miniredis/v2 v2.40.0/go.mod h1:TcL7YfarKPGDAthEtl5NBeHZfeUQj6OXMm/+iu5cLMM=
-github.com/andywang2011/go-crypto v0.2.1 h1:JoXRsMiwpsFdN7mwZ+zb4AnEaWK1wEvyJ68eHh529t0=
-github.com/andywang2011/go-crypto v0.2.1/go.mod h1:b202R61P2alNJPHCsshikUmfZlXAqiDG6Bunfp2oCW8=
-github.com/andywang2011/go-oidc v0.3.1 h1:dy5kKf9akS3sZ9oZ84zPFuRqh7UA23fdfC/4oByp/6Q=
-github.com/andywang2011/go-oidc v0.3.1/go.mod h1:Op0Nr68FSOJGJIyUqOkSbmc0PLibdjwSY9n1XdCnTpM=
+github.com/andywang2011/go-crypto v0.3.0 h1:nvwj5QJK03MciEdoJhs9jzMm+suKFXGhYkiSUMW+p5E=
+github.com/andywang2011/go-crypto v0.3.0/go.mod h1:qa7IH2crNYlHtrvO9SluHoaXe7SrvXSoFIevHOzdnwA=
+github.com/andywang2011/go-oidc v0.4.0 h1:/gRcodOBnTAMVgVvrxOCwdqxOfWTjKpbaDr2+vb9rz8=
+github.com/andywang2011/go-oidc v0.4.0/go.mod h1:uAeG3QSO2cTK7SEOI5t0KZGL02yQZkc15gQk9ENeHp8=
 github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc h1:biVzkmvwrH8WK8raXaxBx6fRVTlJILwEwQGL1I/ByEI=
 github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc/go.mod h1:paBWMcWSl3LHKBqUq+rly7CNSldXjb2rDl3JlRe0mD8=
 github.com/bsm/ginkgo/v2 v2.12.0 h1:Ny8MWAHyOepLGlLKYmXG4IEkioBysk6GpaRTLC8zwWs=
