@@ -175,7 +175,10 @@ func (s *Service) BindConfirm(ctx context.Context, ticket string, subjectID int6
 		return nil, authkit.NewError(authkit.CodeNotImplemented, "bind tickets disabled")
 	}
 	bt, err := s.binds.Take(ctx, ticket)
-	if err != nil || bt == nil {
+	if err != nil {
+		return nil, err
+	}
+	if bt == nil {
 		return nil, authkit.NewError(authkit.CodeFederatedBindRequired, "bind ticket invalid")
 	}
 	var prof provider.Profile

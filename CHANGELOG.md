@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (S-018):** `federated.KVStateStore.Take` and `KVBindTicketStore.Take` consume with `GetDel`, so a state or bind ticket is handed out once. A KV without `GetDel` gets `federated.ErrAtomicKVRequired` (`redisstore.KV` and `memstore.KV` have it). `BindConfirm` returns store errors as they are instead of "bind ticket invalid".
 - **Breaking (S-019):** `token.Client` no longer issues or accepts tokens that never expire. `Sign` with `ttl <= 0` returns `token.ErrInvalidTTL` (even when the claims already carry `exp`), and `Parse` rejects tokens without `exp`. Previously issued tokens without `exp` stop working.
 
 - **Behaviour change (S-019):** when `Config.RevocationStore` is set, `Sign` always adds a `jti` and `Parse` rejects tokens without one, whatever `IncludeJTI` says. `Revoke` on an expired token now ignores only `exp`; issuer, audience and `nbf` are still checked.

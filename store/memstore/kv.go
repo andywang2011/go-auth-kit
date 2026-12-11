@@ -66,6 +66,19 @@ func (k *KV) Get(_ context.Context, key string) ([]byte, error) {
 	return out, nil
 }
 
+// GetDel atomically reads and deletes key; an absent key returns (nil, nil).
+func (k *KV) GetDel(_ context.Context, key string) ([]byte, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.purgeLocked(key)
+	e, ok := k.strings[key]
+	if !ok {
+		return nil, nil
+	}
+	delete(k.strings, key)
+	return append([]byte(nil), e.val...), nil
+}
+
 // Set implements authkit.KV.
 func (k *KV) Set(_ context.Context, key string, value []byte, ttl time.Duration) error {
 	k.mu.Lock()
