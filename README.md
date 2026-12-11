@@ -8,7 +8,7 @@ Authentication domain kit: password policy, lockout, captcha, sessions, MFA, req
 ## Install
 
 ```bash
-go get github.com/andywang2011/go-auth-kit@v0.1.0
+go get github.com/andywang2011/go-auth-kit@latest
 ```
 
 ## Quick start
