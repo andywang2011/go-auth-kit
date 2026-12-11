@@ -137,6 +137,9 @@ func (c *client) Sign(ctx context.Context, claims Claims, ttl time.Duration) (st
 		return "", err
 	}
 	tok := jwtlib.NewWithClaims(c.method, out.toMapClaims())
+	if c.cfg.KeyID != "" {
+		tok.Header["kid"] = c.cfg.KeyID
+	}
 	return tok.SignedString(c.signKey)
 }
 
@@ -162,7 +165,7 @@ func (c *client) Parse(ctx context.Context, tokenStr string) (Claims, error) {
 				return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 			}
 		}
-		return c.verifyKey, nil
+		return c.keyFor(t)
 	}, c.parseOpts...)
 	if err != nil {
 		return nil, mapParseErr(err)
@@ -190,6 +193,24 @@ func (c *client) Parse(ctx context.Context, tokenStr string) (Claims, error) {
 		}
 	}
 	return claims, nil
+}
+
+// keyFor picks the verification key named by the token's "kid" header.
+func (c *client) keyFor(t *jwtlib.Token) (interface{}, error) {
+	kid, _ := t.Header["kid"].(string)
+	if kid == "" || c.cfg.KeyID == "" || kid == c.cfg.KeyID {
+		return c.verifyKey, nil
+	}
+	for _, k := range c.cfg.VerifyKeys {
+		if k.ID != kid {
+			continue
+		}
+		if c.alg == HS256 {
+			return []byte(k.Secret), nil
+		}
+		return k.PublicKey, nil
+	}
+	return nil, errors.New("token: unknown kid")
 }
 
 func (c *client) Revoke(ctx context.Context, tokenStr string, ttl time.Duration) error {
@@ -220,7 +241,7 @@ func (c *client) parseIgnoreExpiry(ctx context.Context, tokenStr string) (Claims
 	opts := append([]jwtlib.ParserOption{}, c.parseOpts...)
 	opts = append(opts, jwtlib.WithoutClaimsValidation())
 	parsed, err := jwtlib.Parse(tokenStr, func(t *jwtlib.Token) (interface{}, error) {
-		return c.verifyKey, nil
+		return c.keyFor(t)
 	}, opts...)
 	if err != nil {
 		return nil, mapParseErr(err)

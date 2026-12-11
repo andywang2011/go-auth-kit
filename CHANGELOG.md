@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- S-019: `token.Config.KeyID` writes the `kid` header and `token.Config.VerifyKeys` keeps previous keys valid during a rotation.
 - S-033: `lockout.Service.ReserveAttempt` atomically takes one of `MaxFails` attempts before a credential is compared; `Attempt.Release` gives it back, `Clear` frees all.
 
 ### Removed

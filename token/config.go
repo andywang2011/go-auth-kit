@@ -35,6 +35,13 @@ type Config struct {
 	// PublicKey verifies RS256 (*rsa.PublicKey) or ES256 (*ecdsa.PublicKey) tokens.
 	// When nil and PrivateKey is set, the public half of PrivateKey is used.
 	PublicKey crypto.PublicKey
+	// KeyID, when set, is written as the "kid" header on Sign.
+	KeyID string
+	// VerifyKeys are further keys accepted by Parse, normally the previous ones
+	// during a rotation. They require KeyID. A token with a "kid" header is
+	// verified with exactly that key (an unknown kid is rejected once KeyID is
+	// set); a token without one is verified with the current key.
+	VerifyKeys []VerifyKey
 	// Issuer, when set, is required as the "iss" claim when parsing and is
 	// added on signing when the claim is empty.
 	Issuer string
@@ -49,6 +56,45 @@ type Config struct {
 	// RevocationStore, when set, rejects tokens on Parse whose "jti" is revoked
 	// or missing.
 	RevocationStore RevocationStore
+}
+
+// VerifyKey is a verification-only key selected by its "kid".
+type VerifyKey struct {
+	// ID is the "kid" header value.
+	ID string
+	// Secret is the HS256 key.
+	Secret string
+	// PublicKey is the RS256 (*rsa.PublicKey) or ES256 (*ecdsa.PublicKey) key.
+	PublicKey crypto.PublicKey
+}
+
+func (c Config) validateVerifyKeys(alg Algorithm) error {
+	if len(c.VerifyKeys) == 0 {
+		return nil
+	}
+	if c.KeyID == "" {
+		return errors.New("token: VerifyKeys require KeyID")
+	}
+	seen := map[string]bool{c.KeyID: true}
+	for _, k := range c.VerifyKeys {
+		if k.ID == "" || seen[k.ID] {
+			return fmt.Errorf("token: verify key id %q is empty or duplicated", k.ID)
+		}
+		seen[k.ID] = true
+		var ok bool
+		switch alg {
+		case HS256:
+			ok = len(k.Secret) >= MinSecretBytes
+		case RS256:
+			_, ok = k.PublicKey.(*rsa.PublicKey)
+		case ES256:
+			_, ok = k.PublicKey.(*ecdsa.PublicKey)
+		}
+		if !ok {
+			return fmt.Errorf("token: verify key %q is not a valid %s key", k.ID, alg)
+		}
+	}
+	return nil
 }
 
 // ConfigDefault returns an empty Config; credentials must be set before NewClient.
@@ -99,5 +145,5 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("token: unsupported algorithm %q", alg)
 	}
-	return nil
+	return c.validateVerifyKeys(alg)
 }
