@@ -44,17 +44,17 @@ const (
 type TicketConsumeOrder string
 
 const (
-	TicketVerifyFirst   TicketConsumeOrder = "verify_first"
-	TicketConsumeFirst  TicketConsumeOrder = "consume_first"
+	TicketVerifyFirst  TicketConsumeOrder = "verify_first"
+	TicketConsumeFirst TicketConsumeOrder = "consume_first"
 )
 
 // ProvisionMode selects federated first-login account creation.
 type ProvisionMode string
 
 const (
-	ProvisionPendingJIT    ProvisionMode = "pending_jit"
-	ProvisionAutoRegister  ProvisionMode = "auto_register"
-	ProvisionIdentityOnly  ProvisionMode = "identity_only"
+	ProvisionPendingJIT   ProvisionMode = "pending_jit"
+	ProvisionAutoRegister ProvisionMode = "auto_register"
+	ProvisionIdentityOnly ProvisionMode = "identity_only"
 )
 
 // WebSignRedisErrorMode selects websign nonce store failure behavior.
@@ -144,16 +144,16 @@ type SessionPolicy struct {
 
 // MFAPolicy configures MFA behavior.
 type MFAPolicy struct {
-	Enforce                     bool
-	Issuer                      string
-	RecoveryCodeCount           int
-	TicketTTL                   time.Duration
-	TicketMaxFails              int
-	TicketConsume               TicketConsumeOrder
-	InvalidateRecoveryOnEnable  bool
-	FailClosedMissingTicket     bool
-	ApplyToFederatedLogin       bool
-	TOTPEnabled                 bool
+	Enforce                    bool
+	Issuer                     string
+	RecoveryCodeCount          int
+	TicketTTL                  time.Duration
+	TicketMaxFails             int
+	TicketConsume              TicketConsumeOrder
+	InvalidateRecoveryOnEnable bool
+	FailClosedMissingTicket    bool
+	ApplyToFederatedLogin      bool
+	TOTPEnabled                bool
 	// MaxAttempts is the number of MFA codes evaluated per subject within
 	// AttemptWindow (zero means 10). Further attempts return CodeAccountLocked
 	// without checking the code; a successful verification resets the counter.

@@ -32,14 +32,14 @@ type ProviderRegistry interface {
 
 // Service orchestrates federated login.
 type Service struct {
-	policy    authkit.FederatedPolicy
-	registry  ProviderRegistry
-	states    StateStore
-	binds     BindTicketStore
+	policy     authkit.FederatedPolicy
+	registry   ProviderRegistry
+	states     StateStore
+	binds      BindTicketStore
 	identities IdentityStore
-	accounts  authkit.AccountStore
-	subject   string
-	tx        TxRunner
+	accounts   authkit.AccountStore
+	subject    string
+	tx         TxRunner
 }
 
 // New constructs a federated Service.
