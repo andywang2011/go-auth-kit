@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	authkit "github.com/andywang2011/go-auth-kit"
-	"github.com/andywang2011/go-auth-kit/store/memstore"
 	"github.com/andywang2011/go-auth-kit/session"
+	"github.com/andywang2011/go-auth-kit/store/memstore"
 )
 
 // B45: AccessTokenBytes is bytes of entropy, and member sessions that cannot be
