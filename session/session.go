@@ -17,14 +17,6 @@ type Data struct {
 	FamilyID    string         `json:"family_id,omitempty"`
 	LastActive  time.Time      `json:"last_active"`
 	Profile     map[string]any `json:"profile,omitempty"`
-	Legacy      bool           `json:"-"`
-}
-
-// LegacyStore bridges one access-TTL of reads/deletes to old raw-token keys.
-type LegacyStore interface {
-	Get(ctx context.Context, subjectType, rawToken string) (*Data, error)
-	Delete(ctx context.Context, subjectType, rawToken string) error
-	RevokeAll(ctx context.Context, subjectType string, subjectID int64) error
 }
 
 // Option customizes a Service.
@@ -32,12 +24,10 @@ type Option func(*Service)
 
 // Service stores access sessions in KV.
 type Service struct {
-	kv          authkit.KV
-	policy      authkit.SessionPolicy
-	clock       authkit.Clock
-	log         authkit.Logger
-	legacy      LegacyStore
-	legacyUntil time.Time
+	kv     authkit.KV
+	policy authkit.SessionPolicy
+	clock  authkit.Clock
+	log    authkit.Logger
 }
 
 // New constructs a session Service.
@@ -58,7 +48,7 @@ func New(kv authkit.KV, policy authkit.SessionPolicy, clock authkit.Clock, log a
 		policy.AccessTokenBytes = 50
 	}
 	if policy.IndexFailureMode == "" {
-		policy.IndexFailureMode = authkit.IndexBestEffort
+		policy.IndexFailureMode = authkit.IndexFail
 	}
 	svc := &Service{kv: kv, policy: policy, clock: clock, log: log}
 	for _, opt := range opts {
@@ -69,20 +59,12 @@ func New(kv authkit.KV, policy authkit.SessionPolicy, clock authkit.Clock, log a
 	return svc
 }
 
-// WithLegacy enables a temporary fallback to legacy raw-token session keys.
-func WithLegacy(store LegacyStore, until time.Time) Option {
-	return func(s *Service) {
-		s.legacy = store
-		s.legacyUntil = until
-	}
-}
-
 func randomToken(n int) (string, error) {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(b)[:n], nil
+	return hex.EncodeToString(b), nil
 }
 
 // Save stores a session under sha256(token) and indexes it in a ZSET.
@@ -140,25 +122,14 @@ func (s *Service) Get(ctx context.Context, subjectType, rawToken string) (*Data,
 		return nil, err
 	}
 	if len(raw) == 0 {
-		if !s.legacyActive() {
-			return nil, nil
-		}
-		data, err := s.legacy.Get(ctx, subjectType, rawToken)
-		if err != nil {
-			s.log.Warn("legacy session get failed", "err", err, "subject_type", subjectType)
-			return nil, nil
-		}
-		if data != nil {
-			data.Legacy = true
-		}
-		return data, nil
+		return nil, nil
 	}
 	var data Data
 	if err := json.Unmarshal(raw, &data); err != nil {
 		return nil, authkit.WrapError(authkit.CodeInternal, "unmarshal session", err)
 	}
 	if s.policy.IdleTimeout > 0 {
-		if s.clock.Now().Sub(data.LastActive) > s.policy.IdleTimeout {
+		if data.LastActive.IsZero() || s.clock.Now().Sub(data.LastActive) > s.policy.IdleTimeout {
 			_ = s.Delete(ctx, subjectType, rawToken)
 			return nil, authkit.NewError(authkit.CodeTokenExpired, "idle timeout")
 		}
@@ -166,12 +137,30 @@ func (s *Service) Get(ctx context.Context, subjectType, rawToken string) (*Data,
 	return &data, nil
 }
 
+// Peek reads the stored session for rawToken without applying the idle timeout
+// and without deleting or touching anything. It is meant for logout paths that
+// must learn the subject (and family) of an access token even when that token
+// has already gone idle, before Get or Delete removes it. Never use it to
+// authenticate a request: an idle-expired session is returned as-is.
+// A missing token returns (nil, nil).
+func (s *Service) Peek(ctx context.Context, subjectType, rawToken string) (*Data, error) {
+	raw, err := s.kv.Get(ctx, tokenKey(s.policy.KeyPrefix, subjectType, HashToken(rawToken)))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var data Data
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, authkit.WrapError(authkit.CodeInternal, "unmarshal session", err)
+	}
+	return &data, nil
+}
+
 // Touch updates last_active at most once per minute.
 func (s *Service) Touch(ctx context.Context, subjectType, rawToken string, data *Data) error {
 	if data == nil {
-		return nil
-	}
-	if data.Legacy {
 		return nil
 	}
 	now := s.clock.Now()
@@ -200,11 +189,9 @@ func (s *Service) Delete(ctx context.Context, subjectType, rawToken string) erro
 	th := HashToken(rawToken)
 	key := tokenKey(s.policy.KeyPrefix, subjectType, th)
 	raw, _ := s.kv.Get(ctx, key)
-	_ = s.kv.Del(ctx, key)
-	if s.legacyActive() {
-		if err := s.legacy.Delete(ctx, subjectType, rawToken); err != nil {
-			s.log.Warn("legacy session delete failed", "err", err, "subject_type", subjectType)
-		}
+	if err := s.kv.Del(ctx, key); err != nil {
+		// Keep the index entry so a retry can still find the token.
+		return err
 	}
 	if len(raw) == 0 {
 		return nil
@@ -232,29 +219,32 @@ func (s *Service) ListTokenHashes(ctx context.Context, subjectType string, subje
 	return s.kv.ZRangeByScore(ctx, idx, float64(s.clock.Now().Unix()), 1e18)
 }
 
-// RevokeAll deletes all access sessions for a subject.
+// RevokeAll deletes all access sessions for a subject. Every token is attempted
+// even after a failure; the first error is returned so callers never report a
+// revocation as successful when an access token may still be valid.
 func (s *Service) RevokeAll(ctx context.Context, subjectType string, subjectID int64) error {
 	hashes, err := s.ListTokenHashes(ctx, subjectType, subjectID)
 	if err != nil {
 		return err
 	}
+	var first error
+	idx := indexKey(s.policy.KeyPrefix, subjectType, subjectID)
 	for _, th := range hashes {
-		_ = s.kv.Del(ctx, tokenKey(s.policy.KeyPrefix, subjectType, th))
-		_ = s.kv.ZRem(ctx, indexKey(s.policy.KeyPrefix, subjectType, subjectID), th)
-	}
-	if s.legacyActive() {
-		if err := s.legacy.RevokeAll(ctx, subjectType, subjectID); err != nil {
-			s.log.Warn("legacy session revoke-all failed", "err", err, "subject_type", subjectType, "subject_id", subjectID)
+		if err := s.kv.Del(ctx, tokenKey(s.policy.KeyPrefix, subjectType, th)); err != nil {
+			if first == nil {
+				first = err
+			}
+			// Keep the index entry so a retry can find and delete the token.
+			continue
+		}
+		if err := s.kv.ZRem(ctx, idx, th); err != nil && first == nil {
+			first = err
 		}
 	}
-	return nil
+	return first
 }
 
 // AccessTTLSeconds returns ExpiresIn for token pairs.
 func (s *Service) AccessTTLSeconds() int64 {
 	return int64(s.policy.AccessTTL.Seconds())
-}
-
-func (s *Service) legacyActive() bool {
-	return s.legacy != nil && !s.legacyUntil.IsZero() && s.clock.Now().Before(s.legacyUntil)
 }

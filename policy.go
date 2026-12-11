@@ -44,17 +44,17 @@ const (
 type TicketConsumeOrder string
 
 const (
-	TicketVerifyFirst   TicketConsumeOrder = "verify_first"
-	TicketConsumeFirst  TicketConsumeOrder = "consume_first"
+	TicketVerifyFirst  TicketConsumeOrder = "verify_first"
+	TicketConsumeFirst TicketConsumeOrder = "consume_first"
 )
 
 // ProvisionMode selects federated first-login account creation.
 type ProvisionMode string
 
 const (
-	ProvisionPendingJIT    ProvisionMode = "pending_jit"
-	ProvisionAutoRegister  ProvisionMode = "auto_register"
-	ProvisionIdentityOnly  ProvisionMode = "identity_only"
+	ProvisionPendingJIT   ProvisionMode = "pending_jit"
+	ProvisionAutoRegister ProvisionMode = "auto_register"
+	ProvisionIdentityOnly ProvisionMode = "identity_only"
 )
 
 // WebSignRedisErrorMode selects websign nonce store failure behavior.
@@ -71,13 +71,11 @@ type PasswordPolicy struct {
 	MinLen int
 	// MaxLen is the maximum Unicode rune count (default 64).
 	MaxLen int
-	// RequireComplexity enables mixed character class checks when true.
-	RequireComplexity bool
-	// HistoryN rejects reuse of the last N password hashes (0 disables).
-	HistoryN int
 	// ExpireDays sets password expiry length after change (0 disables).
 	ExpireDays int
-	// CheckBreached enables breach-list checks when wired by the application.
+	// CheckBreached makes password.Service reject passwords on the built-in
+	// common-password list (password.CommonPasswords); inject a larger list with
+	// password.Service.WithBlocklist.
 	CheckBreached bool
 	// RejectEmptyHash fails login when stored hash is empty (admin-strict default).
 	RejectEmptyHash bool
@@ -93,15 +91,19 @@ type PasswordPolicy struct {
 type LockoutPolicy struct {
 	// MaxFails locks after this many failures (LockAfter).
 	MaxFails int
-	// Window is reserved for sliding-window schemes; current impl uses LockDuration TTL.
-	Window time.Duration
 	// LockDuration is the TTL for fail counters and lock keys.
 	LockDuration time.Duration
-	// ByIP enables account+IP failure dimension in addition to account.
+	// ByIP is retained for compatibility and has no effect on locking: the
+	// account counter is always >= any account+IP counter, so the extra dimension
+	// could never lock first. lockout.Service no longer writes it; Clear still
+	// removes keys left by earlier versions when ByIP is set.
 	ByIP bool
 	// Scopes lists lockout subject namespaces (e.g. "login", "pwd_reset").
 	Scopes []string
-	// RedisDegrade selects behavior when Redis errors (default captcha_only).
+	// RedisDegrade selects behavior when Redis errors (default fail_closed for AdminPolicy, captcha_only for MemberPolicy).
+	// fail_closed: lockout.IsLocked reports locked=true on KV errors.
+	// captcha_only: IsLocked reports locked=false with the error; callers must
+	// require a captcha before evaluating credentials.
 	RedisDegrade RedisDegradeMode
 	// KeyPrefix is the Redis key prefix (e.g. "pro:admin:" or "pro:web:").
 	KeyPrefix string
@@ -120,13 +122,11 @@ type SessionPolicy struct {
 	AccessTTL                     time.Duration
 	RefreshTTL                    time.Duration
 	IdleTimeout                   time.Duration
-	MaxDevices                    int
 	AccessTokenBytes              int
 	RefreshTokenBytes             int
 	RevokeRefreshOnLogout         bool
 	RevokeRefreshOnPasswordChange bool
 	RevalidateSubjectOnRefresh    bool
-	ReloadProfileOnRefresh        bool
 	IndexFailureMode              IndexFailureMode
 	ReuseDetection                bool
 	LogoutScope                   LogoutScope
@@ -136,16 +136,21 @@ type SessionPolicy struct {
 
 // MFAPolicy configures MFA behavior.
 type MFAPolicy struct {
-	Enforce                     bool
-	Issuer                      string
-	RecoveryCodeCount           int
-	TicketTTL                   time.Duration
-	TicketMaxFails              int
-	TicketConsume               TicketConsumeOrder
-	InvalidateRecoveryOnEnable  bool
-	FailClosedMissingTicket     bool
-	ApplyToFederatedLogin       bool
-	TOTPEnabled                 bool
+	Enforce                    bool
+	Issuer                     string
+	RecoveryCodeCount          int
+	TicketTTL                  time.Duration
+	TicketMaxFails             int
+	TicketConsume              TicketConsumeOrder
+	InvalidateRecoveryOnEnable bool
+	FailClosedMissingTicket    bool
+	TOTPEnabled                bool
+	// MaxAttempts is the number of MFA codes evaluated per subject within
+	// AttemptWindow (zero means 10). Further attempts return CodeAccountLocked
+	// without checking the code; a successful verification resets the counter.
+	MaxAttempts int
+	// AttemptWindow is the TTL of the per-subject attempt counter (zero means 15m).
+	AttemptWindow time.Duration
 }
 
 // WebSignPolicy configures request signature verification.
@@ -161,7 +166,6 @@ type WebSignPolicy struct {
 type FederatedPolicy struct {
 	Provision             ProvisionMode
 	BlockLastMethodUnbind bool
-	ApplyMFA              bool
 	StateTTL              time.Duration
 	KeyPrefix             string
 }
@@ -183,7 +187,7 @@ func AdminPolicy() Policy {
 	return Policy{
 		Subject: SubjectAdmin,
 		Password: PasswordPolicy{
-			MinLen:                8,
+			MinLen:                12,
 			MaxLen:                64,
 			RejectEmptyHash:       true,
 			EnforcePasswordExpire: true,
@@ -196,7 +200,7 @@ func AdminPolicy() Policy {
 			LockDuration: 15 * time.Minute,
 			ByIP:         false,
 			Scopes:       []string{"login"},
-			RedisDegrade: RedisDegradeCaptchaOnly,
+			RedisDegrade: RedisDegradeFailClosed,
 			KeyPrefix:    "pro:admin:",
 		},
 		Captcha: CaptchaPolicy{
@@ -212,7 +216,6 @@ func AdminPolicy() Policy {
 			RevokeRefreshOnLogout:         true,
 			RevokeRefreshOnPasswordChange: true,
 			RevalidateSubjectOnRefresh:    true,
-			ReloadProfileOnRefresh:        true,
 			IndexFailureMode:              IndexFail,
 			ReuseDetection:                true,
 			LogoutScope:                   LogoutAll,
@@ -228,7 +231,6 @@ func AdminPolicy() Policy {
 			TicketConsume:              TicketVerifyFirst,
 			InvalidateRecoveryOnEnable: true,
 			FailClosedMissingTicket:    true,
-			ApplyToFederatedLogin:      true,
 			TOTPEnabled:                true,
 		},
 		WebSign: WebSignPolicy{
@@ -241,7 +243,6 @@ func AdminPolicy() Policy {
 		Federated: FederatedPolicy{
 			Provision:             ProvisionPendingJIT,
 			BlockLastMethodUnbind: false,
-			ApplyMFA:              true,
 			StateTTL:              10 * time.Minute,
 			KeyPrefix:             "pro:admin:",
 		},
@@ -281,8 +282,7 @@ func MemberPolicy() Policy {
 			RevokeRefreshOnLogout:         true,
 			RevokeRefreshOnPasswordChange: true,
 			RevalidateSubjectOnRefresh:    true,
-			ReloadProfileOnRefresh:        false,
-			IndexFailureMode:              IndexBestEffort,
+			IndexFailureMode:              IndexFail,
 			ReuseDetection:                true,
 			LogoutScope:                   LogoutFamily,
 			KeyPrefix:                     "pro:web:",
@@ -297,7 +297,6 @@ func MemberPolicy() Policy {
 			TicketConsume:              TicketVerifyFirst,
 			InvalidateRecoveryOnEnable: true,
 			FailClosedMissingTicket:    true,
-			ApplyToFederatedLogin:      false,
 			TOTPEnabled:                true,
 		},
 		WebSign: WebSignPolicy{
@@ -310,7 +309,6 @@ func MemberPolicy() Policy {
 		Federated: FederatedPolicy{
 			Provision:             ProvisionAutoRegister,
 			BlockLastMethodUnbind: true,
-			ApplyMFA:              false,
 			StateTTL:              10 * time.Minute,
 			KeyPrefix:             "pro:web:",
 		},

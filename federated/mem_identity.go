@@ -24,6 +24,11 @@ func NewMemIdentity() *MemIdentity {
 func (m *MemIdentity) Create(_ context.Context, row *entity.Identity) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for _, existing := range m.byID {
+		if existing.SubjectType == row.SubjectType && existing.Provider == row.Provider && existing.ProviderSub == row.ProviderSub {
+			return 0, ErrIdentityExists
+		}
+	}
 	id := m.next
 	m.next++
 	cp := *row
@@ -76,11 +81,15 @@ func (m *MemIdentity) ListBySubject(_ context.Context, subjectType string, subje
 }
 
 // Delete implements IdentityStore.
-func (m *MemIdentity) Delete(_ context.Context, id int64) error {
+func (m *MemIdentity) Delete(_ context.Context, subjectType string, subjectID, id int64) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	row, ok := m.byID[id]
+	if !ok || row.SubjectType != subjectType || row.SubjectID != subjectID {
+		return 0, nil
+	}
 	delete(m.byID, id)
-	return nil
+	return 1, nil
 }
 
 // CountLoginMethods counts identities for a subject (password counted by caller separately if needed).

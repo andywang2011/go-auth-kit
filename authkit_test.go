@@ -51,3 +51,13 @@ func TestNewOK(t *testing.T) {
 		t.Fatal(kit.Policy.Subject)
 	}
 }
+
+// T1-1-followup S-014: 管理员默认 Redis 故障时 fail_closed；会员保持 captcha_only。
+func TestRedisDegradeDefaults(t *testing.T) {
+	if got := authkit.AdminPolicy().Lockout.RedisDegrade; got != authkit.RedisDegradeFailClosed {
+		t.Fatalf("admin RedisDegrade=%q, want fail_closed", got)
+	}
+	if got := authkit.MemberPolicy().Lockout.RedisDegrade; got != authkit.RedisDegradeCaptchaOnly {
+		t.Fatalf("member RedisDegrade=%q, want captcha_only", got)
+	}
+}

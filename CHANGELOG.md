@@ -7,6 +7,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- `AccessTokenBytes` is now bytes of entropy: access tokens are `2n` hex characters, as refresh tokens already were (P2 B45).
+- A session that cannot be indexed is not issued: `MemberPolicy` and the default are `IndexFail`. Without the index "revoke all sessions" would miss it (P2 B45).
+- Removed policy fields nothing read: `Password.RequireComplexity`, `Password.HistoryN`, `Lockout.Window`, `Session.MaxDevices`, `Session.ReloadProfileOnRefresh`, `MFA.ApplyToFederatedLogin`, `Federated.ApplyMFA` (P2 B41).
+
+### Fixed
+
+- Refresh family locks are released when idle instead of accumulating (P2 B97).
+
+### Added
+
+- S-094: `AdminPolicy().Password.MinLen` is 12 (was 8).
+- S-008: `mfa.Service.Enable` returns `CodeForbidden` while `TOTPEnabled` is false; verification of existing bindings is unaffected.
+- S-019: `token.Config.KeyID` writes the `kid` header and `token.Config.VerifyKeys` keeps previous keys valid during a rotation.
+- S-033: `lockout.Service.ReserveAttempt` atomically takes one of `MaxFails` attempts before a credential is compared; `Attempt.Release` gives it back, `Clear` frees all.
+
+### Removed
+
+- S-022: **breaking** — `session.LegacyStore`, `session.WithLegacy` and `session.Data.Legacy` are removed. Only hashed session keys are read.
+
+### Changed
+
+- **Breaking (S-018):** `federated.KVStateStore.Take` and `KVBindTicketStore.Take` consume with `GetDel`, so a state or bind ticket is handed out once. A KV without `GetDel` gets `federated.ErrAtomicKVRequired` (`redisstore.KV` and `memstore.KV` have it). `BindConfirm` returns store errors as they are instead of "bind ticket invalid".
+- **Breaking (S-019):** `token.Client` no longer issues or accepts tokens that never expire. `Sign` with `ttl <= 0` returns `token.ErrInvalidTTL` (even when the claims already carry `exp`), and `Parse` rejects tokens without `exp`. Previously issued tokens without `exp` stop working.
+
+- **Behaviour change (S-019):** when `Config.RevocationStore` is set, `Sign` always adds a `jti` and `Parse` rejects tokens without one, whatever `IncludeJTI` says. `Revoke` on an expired token now ignores only `exp`; issuer, audience and `nbf` are still checked.
+
+- **Behaviour change (S-087):** `refresh.Service.Logout` and `LogoutSession` now read the access session with the new `session.Service.Peek` before deleting it. An access token whose session has already gone idle still identifies its subject, so the subject's refresh tokens are revoked even when the client sends only the access token (previously the idle check deleted the key, the subject was lost and logout reported success while every refresh token stayed valid). A backend error while reading the access session is now returned instead of being logged and treated as "no session".
+
+- **Behaviour change:** `AdminPolicy().Lockout.RedisDegrade` now defaults to `fail_closed` (was `captcha_only`): when the lockout state cannot be read the admin login is refused instead of continuing on the captcha alone. `MemberPolicy()` stays `captcha_only`. To keep the old behaviour set `Lockout.RedisDegrade = RedisDegradeCaptchaOnly` explicitly.
+
+### Added
+
+- `session.Service.Peek(ctx, subjectType, rawToken)`: reads a stored session without the idle-timeout check and without deleting or touching it. For logout paths only; never use it to authenticate a request.
+
+- `gormstore.TxRunner` / `NewTxRunner(db)` (implements `federated.TxRunner`) and `DBFromContext(ctx, fallback)`: run "create account + write identity" in one GORM transaction; participating stores read the transaction from ctx with `DBFromContext`.
+
+- `federated`: the email-match branch (bind ticket for an existing account) now requires `Profile.EmailVerified`. An unverified email no longer matches an existing account and is not written to a newly auto-registered account. **Behaviour change** for providers that do not set `EmailVerified`.
+
+- `federated.ErrIdentityExists`: `IdentityStore.Create` must return it when the `(subject_type, provider, provider_sub)` unique key is taken. Auto-register uses it to resolve concurrent first logins: the loser (its account rolled back when `WithTx` is set) re-reads and signs in as the winner's subject instead of creating a second account. `MemIdentity.Create` now enforces that uniqueness. **Breaking for `IdentityStore` implementers:** a duplicate must be reported as `ErrIdentityExists` (and the table must have the unique index) for the race to resolve; any other error is returned to the caller as before.
+
+- `redisstore.KV.GetDel(ctx, key)`: atomic read-and-delete via Redis `GETDEL` (Redis >= 6.2); an absent key returns `(nil, nil)`. Applications' single-use ticket stores (S-018) type-assert for this method, so a Redis-backed `redisstore.KV` now satisfies it instead of being refused with `ErrAtomicKVRequired`.
+
+- `federated.TxRunner` and `Service.WithTx(tx)`: when set, auto-register creates the account and its identity row inside one `InTx` call, so a failed identity write rolls the new account back. Without it the two writes stay separate (previous behaviour); stores must read the transaction from the ctx handed to `fn`.
+
+- `password.Blocklist` interface, `password.NewBlocklist(words...)` and `password.CommonPasswords()` (built-in offline list of very common passwords). `Service.WithBlocklist(b)` injects a custom list (applies even when `Policy.CheckBreached` is false and replaces the built-in list).
+- `Service.ValidateChange(ctx, newPw, currentEncoded, legacySalt)`: `ValidateNew` plus rejection of a new password equal to the current one (verified against the stored hash; fails closed when the hash cannot be verified).
+
+- `refresh.Service.LogoutSession(ctx, subjectType, accessToken, rawRefresh)`: logs out by access and/or refresh token. When the access session is missing, expired by idle timeout or already deleted, the subject is resolved from the refresh token (rows of another subject type are ignored) and all of the subject's refresh tokens are revoked.
+
+### Security
+
+- Refresh tokens carry all `RefreshTokenBytes` of entropy: they are now `2n` hex characters instead of being cut to `n` (ADV-003).
+- **Breaking:** `mfa.Cipher.Encrypt` / `Decrypt` take an `aad` string, and `mfa.Service` binds each TOTP secret to `subject_type` + `subject_id` (SEC-009). Secrets stored before this change no longer decrypt. Needs the `go-crypto` release that adds `field.Context`.
+- `federated.Service` no longer turns a store error into "no such user" (S-104). `resolveLogin` returns the error from `GetByProviderSub`, `GetByLinkKey` and `AccountStore.FindByIdentifier` instead of falling through to auto-register, which used to create a second account for an already-linked user whenever the lookup timed out (or skip the email-collision bind ticket). A failed `linkIdentity` in the link-key merge branch is now returned too, rather than reporting a successful login for an identity that was not linked.
+- `federated.Service.Unbind` now only deletes an identity that belongs to the given subject (S-034). The delete is scoped by `subject_type + subject_id + id`; an `identityID` of another subject, of another subject type or an unknown id returns `CodeNotFound` and removes nothing (previously any caller could unbind a victim by primary key, and the last-login-method check was counted against the caller's own subject). **Breaking for `IdentityStore` implementers:** `Delete(ctx, id)` is now `Delete(ctx, subjectType string, subjectID, id int64) (int64, error)` and must return the number of rows removed (0 when nothing matched). `MemIdentity` is updated.
+- `websign.Verifier` v2 now verifies the signature before claiming the nonce (S-020). A request with a forged or wrong signature no longer writes a nonce key, so an unauthenticated caller who only knows the public app key can neither fill the nonce store nor burn a nonce that a genuine client is about to use (which previously made the genuine request fail with `websign_replay`). Only a verified request reaches the nonce store. Observable change: with `OnRedisError=deny`, a request that is both badly signed and hits a nonce-store outage now returns `CodeWebSignInvalid` instead of `CodeWebSignReplay`.
+- MFA ticket `Consume` no longer reports "nothing" as success (S-018). `KVTicketStore.Consume` returns the new `mfa.ErrTicketGone` (code `mfa_invalid`) for an unknown, expired or already-consumed ticket and for every loser of a concurrent race, instead of `(nil, nil)`; only the caller that wins the atomic `SetNX` claim gets the payload, and an unknown ticket no longer writes a used-marker. `Service.VerifyTicket` now fails with `ErrTicketGone` when `Consume` returns an empty or mismatched payload after a successful code check (verify_first), so a lost race can no longer sign the caller in. Custom `TicketStore` implementations must return an error, not `(nil, nil)`, for a missing ticket.
+- `mfa.Service.Verify` brute-force limit is now atomic (S-017): every call claims an attempt with one `IncrWithTTL` and is rejected with `CodeAccountLocked` before the code is checked once the returned count exceeds the limit (parallel guesses can no longer slip past a stale `GET`). A successful verification resets the counter. The limit and window come from the new `MFAPolicy.MaxAttempts` (default 10) and `MFAPolicy.AttemptWindow` (default 15m). A nil KV now fails closed with `CodeBusy` for every code, including wrong codes that previously returned `CodeMFAInvalid` with no counting.
+- `lockout.Service.IsLocked` now honours `LockoutPolicy.RedisDegrade` (S-014): with `fail_closed` a KV error returns `locked=true` together with the error; with `captcha_only` it returns `locked=false` with the error and the caller must require a captcha before checking credentials. `RequiresCaptcha` drops its identical degrade branches (KV errors still return `true, err`). `RecordFailure` no longer writes the account+IP counter: it was never read and could never lock before the account counter. `LockoutPolicy.ByIP` is kept for compatibility but has no effect; `Clear` still removes keys left by older versions.
+- `password.Service.ValidateNew` (and therefore `Hash`) now rejects passwords on the common-password list with `CodePasswordWeak` when `PasswordPolicy.CheckBreached` is true or a `Blocklist` was injected. Default policies keep `CheckBreached=false`, so existing callers are unaffected until they opt in.
+- `refresh.Service.Logout` no longer reports success when the subject cannot be determined because the access-session lookup failed (backend error) or the access delete failed; absent/idle-expired sessions are still treated as already logged out. `session.Service.Delete` now returns the `Del` error (the index entry is kept so a retry can find the token).
+- `session.Service.RevokeAll` now returns the first `Del` / index-removal error instead of always returning nil (every token is still attempted; the index entry of a token that failed to delete is kept so a retry can find it). Callers that previously ignored the result must now check it before reporting a disable/delete/password change as successful.
+
 ## [0.2.1] - 2026-11-30
 
 

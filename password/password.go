@@ -12,8 +12,9 @@ import (
 
 // Service validates and hashes passwords according to Policy.Password.
 type Service struct {
-	policy authkit.PasswordPolicy
-	clock  authkit.Clock
+	policy    authkit.PasswordPolicy
+	clock     authkit.Clock
+	blocklist Blocklist
 }
 
 // New constructs a password Service.
@@ -36,10 +37,54 @@ func (s *Service) ValidateLength(pw string) bool {
 	return n >= s.policy.MinLen && n <= s.policy.MaxLen
 }
 
-// ValidateNew rejects weak passwords before hashing.
+// WithBlocklist injects the weak-password list consulted by ValidateNew and
+// ValidateChange. An injected list applies regardless of Policy.CheckBreached
+// and replaces the built-in CommonPasswords; nil clears it. Call it while wiring
+// the Service, before concurrent use. It returns s for chaining.
+func (s *Service) WithBlocklist(b Blocklist) *Service {
+	s.blocklist = b
+	return s
+}
+
+func (s *Service) activeBlocklist() Blocklist {
+	if s.blocklist != nil {
+		return s.blocklist
+	}
+	if s.policy.CheckBreached {
+		return CommonPasswords()
+	}
+	return nil
+}
+
+// ValidateNew rejects weak passwords before hashing: length bounds, then (when
+// Policy.CheckBreached is set or a Blocklist is injected) known-weak passwords.
 func (s *Service) ValidateNew(pw string) error {
 	if !s.ValidateLength(pw) {
 		return authkit.NewError(authkit.CodePasswordWeak, "password length out of range")
+	}
+	if b := s.activeBlocklist(); b != nil && b.Contains(pw) {
+		return authkit.NewError(authkit.CodePasswordWeak, "password is on the common-password list")
+	}
+	return nil
+}
+
+// ValidateChange runs ValidateNew and additionally rejects a new password equal
+// to the current one (checked against the stored hash, so the old plaintext is
+// not needed). An empty currentEncoded skips the same-password check. When the
+// stored hash cannot be verified the error is returned (fail closed).
+func (s *Service) ValidateChange(ctx context.Context, newPw, currentEncoded, legacySalt string) error {
+	if err := s.ValidateNew(newPw); err != nil {
+		return err
+	}
+	if strings.TrimSpace(currentEncoded) == "" {
+		return nil
+	}
+	vr, err := s.Verify(ctx, newPw, currentEncoded, legacySalt)
+	if err != nil {
+		return err
+	}
+	if vr.OK {
+		return authkit.NewError(authkit.CodePasswordWeak, "new password must differ from the current password")
 	}
 	return nil
 }

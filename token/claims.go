@@ -63,7 +63,7 @@ func setRegisteredDefaults(c Claims, issuer, audience string, ttl time.Duration,
 	if _, ok := c["iat"]; !ok {
 		c["iat"] = now.Unix()
 	}
-	if _, ok := c["exp"]; !ok && ttl > 0 {
+	if _, ok := c["exp"]; !ok {
 		c["exp"] = now.Add(ttl).Unix()
 	}
 	if issuer != "" {

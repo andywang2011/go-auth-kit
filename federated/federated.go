@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -31,13 +32,14 @@ type ProviderRegistry interface {
 
 // Service orchestrates federated login.
 type Service struct {
-	policy    authkit.FederatedPolicy
-	registry  ProviderRegistry
-	states    StateStore
-	binds     BindTicketStore
+	policy     authkit.FederatedPolicy
+	registry   ProviderRegistry
+	states     StateStore
+	binds      BindTicketStore
 	identities IdentityStore
-	accounts  authkit.AccountStore
-	subject   string
+	accounts   authkit.AccountStore
+	subject    string
+	tx         TxRunner
 }
 
 // New constructs a federated Service.
@@ -49,6 +51,21 @@ func New(policy authkit.FederatedPolicy, subject string, registry ProviderRegist
 		subject = authkit.SubjectMember
 	}
 	return &Service{policy: policy, subject: subject, registry: registry, states: states, binds: binds, identities: identities, accounts: accounts}
+}
+
+// TxRunner runs fn in one database transaction: fn's error rolls it back, nil
+// commits. Stores that take part must pick the transaction up from the ctx
+// passed to fn (for example a gorm *DB carried in the context).
+type TxRunner interface {
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// WithTx makes auto-register create the account and its identity row in one
+// transaction. Without it the two writes are separate, and a failure of the
+// second leaves an account with no identity. Returns s for chaining.
+func (s *Service) WithTx(tx TxRunner) *Service {
+	s.tx = tx
+	return s
 }
 
 func randomURLSafe(n int) (string, error) {
@@ -158,7 +175,10 @@ func (s *Service) BindConfirm(ctx context.Context, ticket string, subjectID int6
 		return nil, authkit.NewError(authkit.CodeNotImplemented, "bind tickets disabled")
 	}
 	bt, err := s.binds.Take(ctx, ticket)
-	if err != nil || bt == nil {
+	if err != nil {
+		return nil, err
+	}
+	if bt == nil {
 		return nil, authkit.NewError(authkit.CodeFederatedBindRequired, "bind ticket invalid")
 	}
 	var prof provider.Profile
@@ -178,7 +198,9 @@ func (s *Service) ListIdentities(ctx context.Context, subjectID int64) ([]*entit
 	return s.identities.ListBySubject(ctx, s.subject, subjectID)
 }
 
-// Unbind removes an identity; optionally blocks unbinding the last method.
+// Unbind removes one of subjectID's identities; optionally blocks unbinding the
+// last method. An identityID that does not belong to subjectID (or to this
+// service's subject type) is reported as CodeNotFound and nothing is deleted.
 func (s *Service) Unbind(ctx context.Context, subjectID, identityID int64, hasPassword bool) error {
 	if s.policy.BlockLastMethodUnbind {
 		n, err := s.identities.CountLoginMethods(ctx, s.subject, subjectID)
@@ -193,7 +215,14 @@ func (s *Service) Unbind(ctx context.Context, subjectID, identityID int64, hasPa
 			return authkit.NewError(authkit.CodeFederatedLastMethod, "cannot unbind last login method")
 		}
 	}
-	return s.identities.Delete(ctx, identityID)
+	n, err := s.identities.Delete(ctx, s.subject, subjectID, identityID)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return authkit.NewError(authkit.CodeNotFound, "identity not found")
+	}
+	return nil
 }
 
 func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Result, error) {
@@ -204,18 +233,32 @@ func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Re
 	if family == "" {
 		family = prof.Provider
 	}
-	if existing, _ := s.identities.GetByProviderSub(ctx, s.subject, prof.Provider, prof.Subject); existing != nil {
+	existing, err := s.identities.GetByProviderSub(ctx, s.subject, prof.Provider, prof.Subject)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
 		return &Result{SubjectType: existing.SubjectType, SubjectID: existing.SubjectID, Profile: prof}, nil
 	}
 	if prof.LinkKey != "" {
-		if existing, _ := s.identities.GetByLinkKey(ctx, s.subject, family, prof.LinkKey); existing != nil {
-			_, _ = s.linkIdentity(ctx, existing.SubjectType, existing.SubjectID, prof)
+		existing, err := s.identities.GetByLinkKey(ctx, s.subject, family, prof.LinkKey)
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil {
+			if _, err := s.linkIdentity(ctx, existing.SubjectType, existing.SubjectID, prof); err != nil {
+				return nil, err
+			}
 			return &Result{SubjectType: existing.SubjectType, SubjectID: existing.SubjectID, Profile: prof}, nil
 		}
 	}
-	if prof.Email != "" && s.accounts != nil {
+	// 只信 IdP 已验证的邮箱：未验证的邮箱不能用来匹配已有账号。
+	if prof.Email != "" && prof.EmailVerified && s.accounts != nil {
 		acc, err := s.accounts.FindByIdentifier(ctx, s.subject, strings.ToLower(prof.Email))
-		if err == nil && acc != nil && acc.ID != 0 {
+		if err != nil {
+			return nil, err
+		}
+		if acc != nil && acc.ID != 0 {
 			ticket, err := s.issueBindTicket(ctx, prof)
 			if err != nil {
 				return nil, err
@@ -232,11 +275,33 @@ func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Re
 		if s.accounts == nil {
 			return nil, authkit.NewError(authkit.CodeInternal, "account store missing")
 		}
-		id, err := s.accounts.CreateFromProfile(ctx, s.subject, profileMap(prof))
-		if err != nil {
-			return nil, err
+		var id int64
+		create := func(ctx context.Context) error {
+			var err error
+			if id, err = s.accounts.CreateFromProfile(ctx, s.subject, profileMap(prof)); err != nil {
+				return err
+			}
+			_, err = s.linkIdentity(ctx, s.subject, id, prof)
+			return err
 		}
-		if _, err := s.linkIdentity(ctx, s.subject, id, prof); err != nil {
+		if s.tx != nil {
+			err = s.tx.InTx(ctx, create)
+		} else {
+			err = create(ctx)
+		}
+		if errors.Is(err, ErrIdentityExists) {
+			// A concurrent first login won the unique key. Our account was rolled
+			// back (with WithTx); sign in as the winner instead.
+			winner, gerr := s.identities.GetByProviderSub(ctx, s.subject, prof.Provider, prof.Subject)
+			if gerr != nil {
+				return nil, gerr
+			}
+			if winner == nil {
+				return nil, err
+			}
+			return &Result{SubjectType: winner.SubjectType, SubjectID: winner.SubjectID, Profile: prof}, nil
+		}
+		if err != nil {
 			return nil, err
 		}
 		return &Result{SubjectType: s.subject, SubjectID: id, IsNew: true, Profile: prof}, nil
@@ -291,10 +356,14 @@ func (s *Service) issueBindTicket(ctx context.Context, prof *provider.Profile) (
 }
 
 func profileMap(p *provider.Profile) map[string]any {
+	email := p.Email
+	if !p.EmailVerified {
+		email = "" // 未验证的邮箱不写入新账号，避免抢占他人邮箱
+	}
 	return map[string]any{
 		"provider": p.Provider,
 		"subject":  p.Subject,
-		"email":    p.Email,
+		"email":    email,
 		"nickname": p.Nickname,
 		"avatar":   p.Avatar,
 		"link_key": p.LinkKey,

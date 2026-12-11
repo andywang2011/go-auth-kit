@@ -7,10 +7,11 @@ import (
 	"github.com/andywang2011/go-auth-kit/entity"
 )
 
-// Cipher encrypts TOTP secrets at rest.
+// Cipher encrypts TOTP secrets at rest. aad binds the ciphertext to its owner;
+// go-crypto/field.Cipher satisfies this interface.
 type Cipher interface {
-	Encrypt(plain []byte) (string, error)
-	Decrypt(ciphertext string) ([]byte, error)
+	Encrypt(plain []byte, aad string) (string, error)
+	Decrypt(ciphertext, aad string) ([]byte, error)
 }
 
 // TotpStore persists auth_mfa_totp rows.

@@ -8,7 +8,7 @@ Authentication domain kit: password policy, lockout, captcha, sessions, MFA, req
 ## Install
 
 ```bash
-go get github.com/andywang2011/go-auth-kit@v0.1.0
+go get github.com/andywang2011/go-auth-kit@latest
 ```
 
 ## Quick start
@@ -32,6 +32,16 @@ func main() {
 	fmt.Println(kit.Policy.Subject)
 }
 ```
+
+## Federated login: two things the caller owns
+
+- **Email matching needs `Profile.EmailVerified`.** An existing account is offered for binding only when the provider says
+  the email is verified; an unverified email is not written to a new account. In `go-oidc/provider`: generic OIDC
+  (including Google and Microsoft) passes the `email_verified` claim through, Apple does too but forces `false` for private
+  relay addresses, GitHub takes it from the emails API, Facebook is always `false`, WeChat / WeCom / Weibo / X and the mini
+  programs return no email.
+- **`TxRunner` is optional** (`Service.WithTx`). Without it, creating an account and linking the identity are separate
+  writes; pass one if your stores can share a transaction.
 
 ## Examples
 

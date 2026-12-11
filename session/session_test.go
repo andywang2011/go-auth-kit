@@ -19,36 +19,22 @@ type failKV struct {
 	*memstore.KV
 	zaddErr error
 	setErr  error
+	delErr  error
+	zremErr error
 }
 
-type legacyStore struct {
-	data       *session.Data
-	getCalls   int
-	deleteCall string
-	revokeAll  int64
-	err        error
-}
-
-func (l *legacyStore) Get(_ context.Context, _, _ string) (*session.Data, error) {
-	l.getCalls++
-	if l.err != nil {
-		return nil, l.err
+func (kv *failKV) Del(ctx context.Context, keys ...string) error {
+	if kv.delErr != nil {
+		return kv.delErr
 	}
-	if l.data == nil {
-		return nil, nil
+	return kv.KV.Del(ctx, keys...)
+}
+
+func (kv *failKV) ZRem(ctx context.Context, key string, members ...string) error {
+	if kv.zremErr != nil {
+		return kv.zremErr
 	}
-	cp := *l.data
-	return &cp, nil
-}
-
-func (l *legacyStore) Delete(_ context.Context, _, rawToken string) error {
-	l.deleteCall = rawToken
-	return l.err
-}
-
-func (l *legacyStore) RevokeAll(_ context.Context, _ string, subjectID int64) error {
-	l.revokeAll = subjectID
-	return l.err
+	return kv.KV.ZRem(ctx, key, members...)
 }
 
 func (kv *failKV) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
@@ -107,10 +93,28 @@ func TestIdleTimeout(t *testing.T) {
 	}
 }
 
-func TestIndexBestEffort(t *testing.T) {
-	p := authkit.MemberPolicy().Session
-	if p.IndexFailureMode != authkit.IndexBestEffort {
-		t.Fatal(p.IndexFailureMode)
+// Peek ignores the idle timeout and never deletes, so logout can still learn the
+// subject of an idle-expired access token (S-087).
+func TestPeekIgnoresIdleTimeoutAndKeepsKey(t *testing.T) {
+	kv := memstore.NewKV()
+	clock := &fixedClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	p := authkit.AdminPolicy().Session
+	p.IdleTimeout = 30 * time.Minute
+	svc := session.New(kv, p, clock, nil)
+	ctx := context.Background()
+	tok, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 7, LastActive: clock.t})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.t = clock.t.Add(31 * time.Minute)
+	for i := 0; i < 2; i++ {
+		got, err := svc.Peek(ctx, "admin", tok)
+		if err != nil || got == nil || got.SubjectID != 7 {
+			t.Fatalf("peek %d: got %+v, %v", i, got, err)
+		}
+	}
+	if got, err := svc.Peek(ctx, "admin", "missing"); err != nil || got != nil {
+		t.Fatalf("missing token: got %+v, %v", got, err)
 	}
 }
 
@@ -144,6 +148,7 @@ func TestSaveBestEffortWritesTokenWhenIndexFails(t *testing.T) {
 	ctx := context.Background()
 	kv := &failKV{KV: memstore.NewKV(), zaddErr: context.DeadlineExceeded}
 	p := authkit.MemberPolicy().Session
+	p.IndexFailureMode = authkit.IndexBestEffort // opt-in
 	svc := session.New(kv, p, nil, nil)
 
 	if err := svc.Save(ctx, "token-2", session.Data{SubjectType: "member", SubjectID: 10}, time.Hour); err != nil {
@@ -186,49 +191,65 @@ func TestRefreshCookie(t *testing.T) {
 	}
 }
 
-func TestGetFallsBackToLegacyWithinWindow(t *testing.T) {
-	clock := &fixedClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-	legacy := &legacyStore{data: &session.Data{SubjectType: "member", SubjectID: 3}}
-	svc := session.New(memstore.NewKV(), authkit.MemberPolicy().Session, clock, nil, session.WithLegacy(legacy, clock.t.Add(time.Hour)))
-
-	got, err := svc.Get(context.Background(), "member", "legacy-token")
+// S-086: RevokeAll must not report success when the access-token delete fails.
+func TestRevokeAllReturnsDelError(t *testing.T) {
+	ctx := context.Background()
+	kv := &failKV{KV: memstore.NewKV()}
+	svc := session.New(kv, authkit.AdminPolicy().Session, nil, nil)
+	tok, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got == nil || got.SubjectID != 3 || !got.Legacy {
-		t.Fatalf("legacy get = %+v", got)
+	kv.delErr = context.DeadlineExceeded
+	if err := svc.RevokeAll(ctx, "admin", 5); err == nil {
+		t.Fatal("RevokeAll must return the Del error")
+	}
+	// the token must still be there (nothing was deleted) so the caller can retry.
+	kv.delErr = nil
+	if got, _ := svc.Get(ctx, "admin", tok); got == nil {
+		t.Fatal("session should survive a failed revoke")
+	}
+	if err := svc.RevokeAll(ctx, "admin", 5); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got, _ := svc.Get(ctx, "admin", tok); got != nil {
+		t.Fatal("session should be gone after successful revoke")
 	}
 }
 
-func TestGetSkipsLegacyAfterWindow(t *testing.T) {
-	clock := &fixedClock{t: time.Date(2026, 1, 1, 2, 0, 0, 0, time.UTC)}
-	legacy := &legacyStore{data: &session.Data{SubjectType: "member", SubjectID: 3}}
-	svc := session.New(memstore.NewKV(), authkit.MemberPolicy().Session, clock, nil, session.WithLegacy(legacy, clock.t.Add(-time.Minute)))
+// S-086: a failing index removal is also surfaced, and does not stop later tokens being deleted.
+func TestRevokeAllContinuesAfterError(t *testing.T) {
+	ctx := context.Background()
+	kv := &failKV{KV: memstore.NewKV()}
+	svc := session.New(kv, authkit.AdminPolicy().Session, nil, nil)
+	t1, _ := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 6})
+	t2, _ := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 6})
+	kv.zremErr = context.DeadlineExceeded
+	if err := svc.RevokeAll(ctx, "admin", 6); err == nil {
+		t.Fatal("expected ZRem error")
+	}
+	for _, tok := range []string{t1, t2} {
+		if got, _ := svc.Get(ctx, "admin", tok); got != nil {
+			t.Fatal("every access token must be deleted even when the index cleanup fails")
+		}
+	}
+}
 
-	got, err := svc.Get(context.Background(), "member", "legacy-token")
+// S-087: Delete must report a failed delete so Logout cannot claim success.
+func TestDeleteReturnsDelError(t *testing.T) {
+	ctx := context.Background()
+	kv := &failKV{KV: memstore.NewKV()}
+	svc := session.New(kv, authkit.AdminPolicy().Session, nil, nil)
+	tok, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 12})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != nil || legacy.getCalls != 0 {
-		t.Fatalf("got=%+v legacy_calls=%d", got, legacy.getCalls)
+	kv.delErr = context.DeadlineExceeded
+	if err := svc.Delete(ctx, "admin", tok); err == nil {
+		t.Fatal("Delete must return the Del error")
 	}
-}
-
-func TestDeleteAndRevokeAllCallLegacyStore(t *testing.T) {
-	clock := &fixedClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-	legacy := &legacyStore{}
-	svc := session.New(memstore.NewKV(), authkit.MemberPolicy().Session, clock, nil, session.WithLegacy(legacy, clock.t.Add(time.Hour)))
-
-	if err := svc.Delete(context.Background(), "member", "legacy-token"); err != nil {
-		t.Fatal(err)
-	}
-	if legacy.deleteCall != "legacy-token" {
-		t.Fatalf("deleteCall=%s", legacy.deleteCall)
-	}
-	if err := svc.RevokeAll(context.Background(), "member", 8); err != nil {
-		t.Fatal(err)
-	}
-	if legacy.revokeAll != 8 {
-		t.Fatalf("revokeAll=%d", legacy.revokeAll)
+	hashes, _ := svc.ListTokenHashes(ctx, "admin", 12)
+	if len(hashes) != 1 {
+		t.Fatalf("index entry must be kept for retry, got %v", hashes)
 	}
 }
