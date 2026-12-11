@@ -197,7 +197,7 @@ func AdminPolicy() Policy {
 	return Policy{
 		Subject: SubjectAdmin,
 		Password: PasswordPolicy{
-			MinLen:                8,
+			MinLen:                12,
 			MaxLen:                64,
 			RejectEmptyHash:       true,
 			EnforcePasswordExpire: true,

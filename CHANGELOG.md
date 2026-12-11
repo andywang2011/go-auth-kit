@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- S-094: `AdminPolicy().Password.MinLen` is 12 (was 8).
 - S-008: `mfa.Service.Enable` returns `CodeForbidden` while `TOTPEnabled` is false; verification of existing bindings is unaffected.
 - S-019: `token.Config.KeyID` writes the `kid` header and `token.Config.VerifyKeys` keeps previous keys valid during a rotation.
 - S-033: `lockout.Service.ReserveAttempt` atomically takes one of `MaxFails` attempts before a credential is compared; `Attempt.Release` gives it back, `Clear` frees all.
