@@ -97,7 +97,7 @@ func TestFirstLoginAutoRegister(t *testing.T) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	// second login same provider_sub
-	url, state, err = svc.Authorize(ctx, "google", "login", 0, "https://app/cb")
+	_, state, err = svc.Authorize(ctx, "google", "login", 0, "https://app/cb")
 	if err != nil {
 		t.Fatal(err)
 	}
