@@ -11,10 +11,10 @@ import (
 
 // Service implements failure-based captcha gating and temporary locks.
 type Service struct {
-	kv          authkit.KV
-	policy      authkit.LockoutPolicy
-	captcha     authkit.CaptchaPolicy
-	afterFails  int
+	kv         authkit.KV
+	policy     authkit.LockoutPolicy
+	captcha    authkit.CaptchaPolicy
+	afterFails int
 }
 
 // New constructs a lockout Service.
@@ -105,13 +105,57 @@ func (s *Service) RecordFailure(ctx context.Context, subject, identifier, ip str
 	return nil
 }
 
-// Clear removes fail counters and lock keys, including account+IP counters
+func (s *Service) attemptKey(subject, identifier string, slot int) string {
+	return fmt.Sprintf("%sattempt:%s:%s:%d", s.policy.KeyPrefix, subject, identifier, slot)
+}
+
+// Attempt is one reserved slot of the failure budget.
+type Attempt struct {
+	kv  authkit.KV
+	key string
+}
+
+// Release gives the slot back. Call it only when no credential was compared
+// (for example the password hasher was busy). It is safe on a nil Attempt.
+func (a *Attempt) Release(ctx context.Context) error {
+	if a == nil || a.kv == nil {
+		return nil
+	}
+	return a.kv.Del(ctx, a.key)
+}
+
+// ReserveAttempt atomically takes one of MaxFails attempts before a credential
+// is compared, so a concurrent burst cannot guess more often than the policy
+// allows. (nil, nil) means the budget is spent. Each slot expires after
+// LockDuration; Clear frees them all. KV errors are returned; callers apply
+// Policy.RedisDegrade.
+func (s *Service) ReserveAttempt(ctx context.Context, subject, identifier string) (*Attempt, error) {
+	if s.kv == nil {
+		return &Attempt{}, nil
+	}
+	for slot := 1; slot <= s.policy.MaxFails; slot++ {
+		key := s.attemptKey(subject, identifier, slot)
+		ok, err := s.kv.SetNX(ctx, key, []byte("1"), s.policy.LockDuration)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return &Attempt{kv: s.kv, key: key}, nil
+		}
+	}
+	return nil, nil
+}
+
+// Clear removes fail counters, lock and attempt keys, including account+IP counters
 // written by earlier versions when Policy.ByIP is set.
 func (s *Service) Clear(ctx context.Context, subject, identifier, ip string) error {
 	if s.kv == nil {
 		return nil
 	}
 	keys := []string{s.failKey(subject, identifier), s.lockKey(subject, identifier)}
+	for slot := 1; slot <= s.policy.MaxFails; slot++ {
+		keys = append(keys, s.attemptKey(subject, identifier, slot))
+	}
 	if s.policy.ByIP && ip != "" {
 		keys = append(keys, s.ipFailKey(subject, identifier, ip))
 	}

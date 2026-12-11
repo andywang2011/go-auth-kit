@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- S-033: `lockout.Service.ReserveAttempt` atomically takes one of `MaxFails` attempts before a credential is compared; `Attempt.Release` gives it back, `Clear` frees all.
+
 ### Removed
 
 - S-022: **breaking** — `session.LegacyStore`, `session.WithLegacy` and `session.Data.Legacy` are removed. Only hashed session keys are read.
