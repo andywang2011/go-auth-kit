@@ -118,13 +118,6 @@ func TestPeekIgnoresIdleTimeoutAndKeepsKey(t *testing.T) {
 	}
 }
 
-func TestIndexBestEffort(t *testing.T) {
-	p := authkit.MemberPolicy().Session
-	if p.IndexFailureMode != authkit.IndexBestEffort {
-		t.Fatal(p.IndexFailureMode)
-	}
-}
-
 func TestAdminPolicyUsesIndexFail(t *testing.T) {
 	p := authkit.AdminPolicy().Session
 	if p.IndexFailureMode != authkit.IndexFail {
@@ -155,6 +148,7 @@ func TestSaveBestEffortWritesTokenWhenIndexFails(t *testing.T) {
 	ctx := context.Background()
 	kv := &failKV{KV: memstore.NewKV(), zaddErr: context.DeadlineExceeded}
 	p := authkit.MemberPolicy().Session
+	p.IndexFailureMode = authkit.IndexBestEffort // opt-in
 	svc := session.New(kv, p, nil, nil)
 
 	if err := svc.Save(ctx, "token-2", session.Data{SubjectType: "member", SubjectID: 10}, time.Hour); err != nil {

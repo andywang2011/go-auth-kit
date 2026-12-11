@@ -48,7 +48,7 @@ func New(kv authkit.KV, policy authkit.SessionPolicy, clock authkit.Clock, log a
 		policy.AccessTokenBytes = 50
 	}
 	if policy.IndexFailureMode == "" {
-		policy.IndexFailureMode = authkit.IndexBestEffort
+		policy.IndexFailureMode = authkit.IndexFail
 	}
 	svc := &Service{kv: kv, policy: policy, clock: clock, log: log}
 	for _, opt := range opts {
@@ -64,7 +64,7 @@ func randomToken(n int) (string, error) {
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(b)[:n], nil
+	return hex.EncodeToString(b), nil
 }
 
 // Save stores a session under sha256(token) and indexes it in a ZSET.

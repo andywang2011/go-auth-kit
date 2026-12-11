@@ -71,10 +71,6 @@ type PasswordPolicy struct {
 	MinLen int
 	// MaxLen is the maximum Unicode rune count (default 64).
 	MaxLen int
-	// RequireComplexity enables mixed character class checks when true.
-	RequireComplexity bool
-	// HistoryN rejects reuse of the last N password hashes (0 disables).
-	HistoryN int
 	// ExpireDays sets password expiry length after change (0 disables).
 	ExpireDays int
 	// CheckBreached makes password.Service reject passwords on the built-in
@@ -95,8 +91,6 @@ type PasswordPolicy struct {
 type LockoutPolicy struct {
 	// MaxFails locks after this many failures (LockAfter).
 	MaxFails int
-	// Window is reserved for sliding-window schemes; current impl uses LockDuration TTL.
-	Window time.Duration
 	// LockDuration is the TTL for fail counters and lock keys.
 	LockDuration time.Duration
 	// ByIP is retained for compatibility and has no effect on locking: the
@@ -128,13 +122,11 @@ type SessionPolicy struct {
 	AccessTTL                     time.Duration
 	RefreshTTL                    time.Duration
 	IdleTimeout                   time.Duration
-	MaxDevices                    int
 	AccessTokenBytes              int
 	RefreshTokenBytes             int
 	RevokeRefreshOnLogout         bool
 	RevokeRefreshOnPasswordChange bool
 	RevalidateSubjectOnRefresh    bool
-	ReloadProfileOnRefresh        bool
 	IndexFailureMode              IndexFailureMode
 	ReuseDetection                bool
 	LogoutScope                   LogoutScope
@@ -152,7 +144,6 @@ type MFAPolicy struct {
 	TicketConsume              TicketConsumeOrder
 	InvalidateRecoveryOnEnable bool
 	FailClosedMissingTicket    bool
-	ApplyToFederatedLogin      bool
 	TOTPEnabled                bool
 	// MaxAttempts is the number of MFA codes evaluated per subject within
 	// AttemptWindow (zero means 10). Further attempts return CodeAccountLocked
@@ -175,7 +166,6 @@ type WebSignPolicy struct {
 type FederatedPolicy struct {
 	Provision             ProvisionMode
 	BlockLastMethodUnbind bool
-	ApplyMFA              bool
 	StateTTL              time.Duration
 	KeyPrefix             string
 }
@@ -226,7 +216,6 @@ func AdminPolicy() Policy {
 			RevokeRefreshOnLogout:         true,
 			RevokeRefreshOnPasswordChange: true,
 			RevalidateSubjectOnRefresh:    true,
-			ReloadProfileOnRefresh:        true,
 			IndexFailureMode:              IndexFail,
 			ReuseDetection:                true,
 			LogoutScope:                   LogoutAll,
@@ -242,7 +231,6 @@ func AdminPolicy() Policy {
 			TicketConsume:              TicketVerifyFirst,
 			InvalidateRecoveryOnEnable: true,
 			FailClosedMissingTicket:    true,
-			ApplyToFederatedLogin:      true,
 			TOTPEnabled:                true,
 		},
 		WebSign: WebSignPolicy{
@@ -255,7 +243,6 @@ func AdminPolicy() Policy {
 		Federated: FederatedPolicy{
 			Provision:             ProvisionPendingJIT,
 			BlockLastMethodUnbind: false,
-			ApplyMFA:              true,
 			StateTTL:              10 * time.Minute,
 			KeyPrefix:             "pro:admin:",
 		},
@@ -295,8 +282,7 @@ func MemberPolicy() Policy {
 			RevokeRefreshOnLogout:         true,
 			RevokeRefreshOnPasswordChange: true,
 			RevalidateSubjectOnRefresh:    true,
-			ReloadProfileOnRefresh:        false,
-			IndexFailureMode:              IndexBestEffort,
+			IndexFailureMode:              IndexFail,
 			ReuseDetection:                true,
 			LogoutScope:                   LogoutFamily,
 			KeyPrefix:                     "pro:web:",
@@ -311,7 +297,6 @@ func MemberPolicy() Policy {
 			TicketConsume:              TicketVerifyFirst,
 			InvalidateRecoveryOnEnable: true,
 			FailClosedMissingTicket:    true,
-			ApplyToFederatedLogin:      false,
 			TOTPEnabled:                true,
 		},
 		WebSign: WebSignPolicy{
@@ -324,7 +309,6 @@ func MemberPolicy() Policy {
 		Federated: FederatedPolicy{
 			Provision:             ProvisionAutoRegister,
 			BlockLastMethodUnbind: true,
-			ApplyMFA:              false,
 			StateTTL:              10 * time.Minute,
 			KeyPrefix:             "pro:web:",
 		},

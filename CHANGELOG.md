@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- `AccessTokenBytes` is now bytes of entropy: access tokens are `2n` hex characters, as refresh tokens already were (P2 B45).
+- A session that cannot be indexed is not issued: `MemberPolicy` and the default are `IndexFail`. Without the index "revoke all sessions" would miss it (P2 B45).
+- Removed policy fields nothing read: `Password.RequireComplexity`, `Password.HistoryN`, `Lockout.Window`, `Session.MaxDevices`, `Session.ReloadProfileOnRefresh`, `MFA.ApplyToFederatedLogin`, `Federated.ApplyMFA` (P2 B41).
+
+### Fixed
+
+- Refresh family locks are released when idle instead of accumulating (P2 B97).
+
 ### Added
 
 - S-094: `AdminPolicy().Password.MinLen` is 12 (was 8).

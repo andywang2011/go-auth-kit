@@ -37,7 +37,8 @@ type Service struct {
 	// familyLocks serializes concurrent Refresh within one token family.
 	// Cross-family refreshes do not contend. Store.RevokeIfActive RowsAffected
 	// remains the source of truth for races that slip past the lock.
-	familyLocks sync.Map // familyID -> *sync.Mutex
+	lockMu      sync.Mutex
+	familyLocks map[string]*familyLock // only families being refreshed
 }
 
 // New constructs a refresh Service.
@@ -78,11 +79,34 @@ func familyOf(row *entity.RefreshToken) string {
 	return strconv.FormatInt(row.ID, 10)
 }
 
+type familyLock struct {
+	sync.Mutex
+	users int
+}
+
+// lockFamily locks one token family and returns the unlock func. The entry is
+// removed when its last user is done.
 func (s *Service) lockFamily(family string) func() {
-	v, _ := s.familyLocks.LoadOrStore(family, &sync.Mutex{})
-	m := v.(*sync.Mutex)
-	m.Lock()
-	return m.Unlock
+	s.lockMu.Lock()
+	if s.familyLocks == nil {
+		s.familyLocks = map[string]*familyLock{}
+	}
+	l := s.familyLocks[family]
+	if l == nil {
+		l = &familyLock{}
+		s.familyLocks[family] = l
+	}
+	l.users++
+	s.lockMu.Unlock()
+	l.Lock()
+	return func() {
+		l.Unlock()
+		s.lockMu.Lock()
+		if l.users--; l.users == 0 {
+			delete(s.familyLocks, family)
+		}
+		s.lockMu.Unlock()
+	}
 }
 
 // Issue creates an access session and optional refresh token.
