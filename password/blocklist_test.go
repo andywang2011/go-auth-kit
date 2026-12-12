@@ -79,18 +79,18 @@ func TestValidateChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.ValidateChange(ctx, "tr0ub4dor&3-horse", cur, ""); authkit.CodeOf(err) != authkit.CodePasswordWeak {
+	if err := svc.ValidateChange(ctx, "tr0ub4dor&3-horse", cur); authkit.CodeOf(err) != authkit.CodePasswordWeak {
 		t.Fatalf("same password must be rejected, got %v", err)
 	}
-	if err := svc.ValidateChange(ctx, "another-Str0ng-pass", cur, ""); err != nil {
+	if err := svc.ValidateChange(ctx, "another-Str0ng-pass", cur); err != nil {
 		t.Fatalf("different password must pass: %v", err)
 	}
 	// 没有当前哈希（首次设置）时只做强度校验。
-	if err := svc.ValidateChange(ctx, "another-Str0ng-pass", "", ""); err != nil {
+	if err := svc.ValidateChange(ctx, "another-Str0ng-pass", ""); err != nil {
 		t.Fatalf("empty current hash: %v", err)
 	}
 	// 强度校验失败优先返回。
-	if err := svc.ValidateChange(ctx, "password123", cur, ""); authkit.CodeOf(err) != authkit.CodePasswordWeak {
+	if err := svc.ValidateChange(ctx, "password123", cur); authkit.CodeOf(err) != authkit.CodePasswordWeak {
 		t.Fatalf("weak new password: %v", err)
 	}
 }
@@ -99,7 +99,7 @@ func TestValidateChange_VerifyErrorFailsClosed(t *testing.T) {
 	svc := password.New(authkit.AdminPolicy().Password, nil)
 	// argon2id 参数超上限的存量哈希：无法验证，必须返回错误而不是放行。
 	bad := "$argon2id$v=19$m=4194304,t=100,p=64$c29tZXNhbHRzb21lc2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	if err := svc.ValidateChange(context.Background(), "another-Str0ng-pass", bad, ""); err == nil {
+	if err := svc.ValidateChange(context.Background(), "another-Str0ng-pass", bad); err == nil {
 		t.Fatal("unverifiable current hash must fail closed")
 	}
 }

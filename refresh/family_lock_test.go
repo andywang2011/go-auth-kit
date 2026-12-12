@@ -3,7 +3,7 @@ package refresh
 import "testing"
 
 // B97: family locks are dropped once no refresh holds them.
-func TestB97_FamilyLocksReleased(t *testing.T) {
+func TestFamilyLocksReleased(t *testing.T) {
 	s := &Service{}
 	a := s.lockFamily("f1")
 	b := s.lockFamily("f2")

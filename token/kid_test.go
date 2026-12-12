@@ -34,7 +34,7 @@ func mustSign(t *testing.T, c token.Client) string {
 }
 
 // S-019: tokens name their key, and old keys keep verifying during rotation.
-func TestS019_KeyRotation(t *testing.T) {
+func TestKeyRotation(t *testing.T) {
 	ctx := context.Background()
 	oldClient := mustClient(t, token.Config{Secret: oldSecret, KeyID: "k1"})
 	oldToken := mustSign(t, oldClient)
@@ -66,7 +66,7 @@ func TestS019_KeyRotation(t *testing.T) {
 	}
 }
 
-func TestS019_VerifyKeysValidation(t *testing.T) {
+func TestVerifyKeysValidation(t *testing.T) {
 	for name, cfg := range map[string]token.Config{
 		"no current kid": {Secret: newSecret, VerifyKeys: []token.VerifyKey{{ID: "k1", Secret: oldSecret}}},
 		"empty id":       {Secret: newSecret, KeyID: "k2", VerifyKeys: []token.VerifyKey{{Secret: oldSecret}}},

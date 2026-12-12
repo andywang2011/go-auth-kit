@@ -45,11 +45,12 @@ func main() {
 
 ## Examples
 
-See package docs and `*_test.go` / `Example*` functions.
+See package docs and `example_test.go`.
 
-```bash
-go test ./...
-```
+## Modules
+
+- Root module `github.com/andywang2011/go-auth-kit`: no GORM, gin or go-app-kit in its dependency graph.
+- `store/gormstore` (`github.com/andywang2011/go-auth-kit/store/gormstore`): the GORM implementation of the stores and the append-only `migrations/*.sql`. Import it only if you persist with GORM.
 
 ## License
 

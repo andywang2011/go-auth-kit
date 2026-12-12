@@ -11,7 +11,7 @@ import (
 
 // B45: AccessTokenBytes is bytes of entropy, and member sessions that cannot be
 // indexed (so could not be revoked) are not issued.
-func TestB45_TokenLengthAndIndexFailure(t *testing.T) {
+func TestTokenLengthAndIndexFailure(t *testing.T) {
 	p := authkit.MemberPolicy().Session
 	p.AccessTokenBytes = 32
 	svc := session.New(memstore.NewKV(), p, nil, nil)

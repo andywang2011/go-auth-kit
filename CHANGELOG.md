@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
+### Changed (BREAKING)
+
+- `store/gormstore` is now its own module (`github.com/andywang2011/go-auth-kit/store/gormstore`); the import path is unchanged. The root `go.mod` no longer requires `gorm.io/gorm` or `gorm.io/driver/sqlite`. Add the gormstore module to your `go.mod` (`go get github.com/andywang2011/go-auth-kit/store/gormstore@<tag>`) if you use it.
+- `migrations/` moved to `store/gormstore/migrations/` (SQL files only; copy them into your own goose pipeline as before).
+
+### Removed
+
+- `CODE_OF_CONDUCT.md` and `CONTRIBUTING.md`.
+
+### Added
+
+- `CLAUDE.md` / `AGENTS.md`, a dev skill and Cursor rule, `.gitleaks.toml`.
+- CI matrix over the root and `store/gormstore`.
+
+### Changed
+
+- `go` directive raised to 1.27.5; a test that carried a review id was renamed.
+
+### Changed (BREAKING)
+
+- `password.Service.Verify` and `ValidateChange` no longer take a `legacySalt` argument: go-crypto dropped the `sha256(password+salt)` legacy format. argon2id and bcrypt hashes still verify; bcrypt matches set `NeedsUpgrade`. Requires the go-crypto release that contains this change.
+
 ## [0.3.0] - 2026-12-11
 
 ### Changed (breaking)

@@ -1,0 +1,12 @@
+---
+description: go-auth-kit 库修改约定（认证积木；gormstore 为嵌套 module）
+globs:
+  - "go-auth-kit/**/*"
+---
+
+# go-auth-kit
+
+事实源 [CLAUDE.md](../../CLAUDE.md)；通用规范 [docs/GO_LIBS.md](../../../docs/GO_LIBS.md)。
+
+- 根 module 不依赖 gorm/gin/go-app-kit；gorm 实现只在 `store/gormstore`。
+- 安全语义不可弱化；密钥/令牌不进日志。

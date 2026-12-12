@@ -13,7 +13,7 @@ import (
 
 // S-008: with TOTP switched off no new binding completes, not even one set up
 // before the switch; members already bound keep verifying.
-func TestS008_DisabledTOTPBlocksNewBindingOnly(t *testing.T) {
+func TestDisabledTOTPBlocksNewBindingOnly(t *testing.T) {
 	ctx := context.Background()
 	kv := memstore.NewKV()
 	db := memstore.NewStore()

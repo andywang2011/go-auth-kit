@@ -17,7 +17,7 @@ func reserveService() *lockout.Service {
 }
 
 // L2: a concurrent burst gets exactly MaxFails attempts.
-func TestS033_ReserveAttemptIsAtomic(t *testing.T) {
+func TestReserveAttemptIsAtomic(t *testing.T) {
 	s := reserveService()
 	var granted atomic.Int64
 	var wg sync.WaitGroup
@@ -38,7 +38,7 @@ func TestS033_ReserveAttemptIsAtomic(t *testing.T) {
 }
 
 // A released attempt (no credential was compared) and Clear give the budget back.
-func TestS033_ReserveAttemptReleaseAndClear(t *testing.T) {
+func TestReserveAttemptReleaseAndClear(t *testing.T) {
 	ctx := context.Background()
 	s := reserveService()
 	var last *lockout.Attempt
@@ -69,7 +69,7 @@ func TestS033_ReserveAttemptReleaseAndClear(t *testing.T) {
 }
 
 // A nil KV disables lockout; Release on the result is safe.
-func TestS033_ReserveAttemptWithoutKV(t *testing.T) {
+func TestReserveAttemptWithoutKV(t *testing.T) {
 	s := lockout.New(nil, authkit.LockoutPolicy{}, authkit.CaptchaPolicy{})
 	a, err := s.ReserveAttempt(context.Background(), "admin", "x")
 	if err != nil || a == nil || a.Release(context.Background()) != nil {

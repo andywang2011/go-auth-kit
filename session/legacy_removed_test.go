@@ -7,7 +7,7 @@ import (
 )
 
 // S-022: only hashed session keys are read; there is no raw-token fallback.
-func TestS022_NoLegacyFallback(t *testing.T) {
+func TestNoLegacyFallback(t *testing.T) {
 	src, err := os.ReadFile("session.go")
 	if err != nil {
 		t.Fatal(err)

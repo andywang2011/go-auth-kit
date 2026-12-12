@@ -2,8 +2,6 @@ package password_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"testing"
 	"time"
 
@@ -23,31 +21,30 @@ func TestHashAndVerifyArgon2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vr, err := svc.Verify(ctx, "correct horse", h, "")
+	vr, err := svc.Verify(ctx, "correct horse", h)
 	if err != nil || !vr.OK || vr.NeedsUpgrade {
 		t.Fatalf("verify: %+v err=%v", vr, err)
 	}
-	vr, err = svc.Verify(ctx, "wrong", h, "")
+	vr, err = svc.Verify(ctx, "wrong", h)
 	if err != nil || vr.OK {
 		t.Fatalf("want fail: %+v err=%v", vr, err)
 	}
 }
 
-func TestLegacySHA256NeedsUpgrade(t *testing.T) {
+func TestBcryptNeedsUpgrade(t *testing.T) {
 	svc := password.New(authkit.AdminPolicy().Password, nil)
 	ctx := context.Background()
-	salt := "salt1"
-	sum := sha256.Sum256([]byte("secret" + salt))
-	legacy := hex.EncodeToString(sum[:])
-	vr, err := svc.Verify(ctx, "secret", legacy, salt)
+	// bcrypt cost 4 hash of "secret".
+	const legacy = "$2a$04$hwoQCz5lP9oHQeKaSU9I/uPYFyMQWb8MKv8OF7AzN2HRw7diGPPx6"
+	vr, err := svc.Verify(ctx, "secret", legacy)
 	if err != nil || !vr.OK || !vr.NeedsUpgrade {
-		t.Fatalf("legacy: %+v err=%v", vr, err)
+		t.Fatalf("bcrypt: %+v err=%v", vr, err)
 	}
 	h, upgraded, err := svc.MaybeUpgrade(ctx, "secret", vr)
 	if err != nil || !upgraded || h == "" {
 		t.Fatalf("upgrade: h=%q up=%v err=%v", h, upgraded, err)
 	}
-	ok, _, err := pwhash.VerifyContext(ctx, "secret", h, "")
+	ok, _, err := pwhash.VerifyContext(ctx, "secret", h)
 	if err != nil || !ok {
 		t.Fatal("upgraded hash should verify")
 	}
@@ -55,7 +52,7 @@ func TestLegacySHA256NeedsUpgrade(t *testing.T) {
 
 func TestRejectEmptyHash(t *testing.T) {
 	svc := password.New(authkit.AdminPolicy().Password, nil)
-	_, err := svc.Verify(context.Background(), "x", "", "")
+	_, err := svc.Verify(context.Background(), "x", "")
 	if authkit.CodeOf(err) != authkit.CodeEmptyPasswordHash {
 		t.Fatalf("got %v", err)
 	}

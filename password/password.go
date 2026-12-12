@@ -72,14 +72,14 @@ func (s *Service) ValidateNew(pw string) error {
 // to the current one (checked against the stored hash, so the old plaintext is
 // not needed). An empty currentEncoded skips the same-password check. When the
 // stored hash cannot be verified the error is returned (fail closed).
-func (s *Service) ValidateChange(ctx context.Context, newPw, currentEncoded, legacySalt string) error {
+func (s *Service) ValidateChange(ctx context.Context, newPw, currentEncoded string) error {
 	if err := s.ValidateNew(newPw); err != nil {
 		return err
 	}
 	if strings.TrimSpace(currentEncoded) == "" {
 		return nil
 	}
-	vr, err := s.Verify(ctx, newPw, currentEncoded, legacySalt)
+	vr, err := s.Verify(ctx, newPw, currentEncoded)
 	if err != nil {
 		return err
 	}
@@ -110,12 +110,13 @@ type VerifyResult struct {
 	NeedsUpgrade bool
 }
 
-// Verify checks password against stored hash (argon2id or legacy sha256).
-func (s *Service) Verify(ctx context.Context, pw, encoded, legacySalt string) (VerifyResult, error) {
+// Verify checks password against a stored argon2id or bcrypt hash. bcrypt
+// matches set NeedsUpgrade.
+func (s *Service) Verify(ctx context.Context, pw, encoded string) (VerifyResult, error) {
 	if s.policy.RejectEmptyHash && strings.TrimSpace(encoded) == "" {
 		return VerifyResult{}, authkit.NewError(authkit.CodeEmptyPasswordHash, "empty password hash")
 	}
-	ok, needsUpgrade, err := pwhash.VerifyContext(ctx, pw, encoded, legacySalt)
+	ok, needsUpgrade, err := pwhash.VerifyContext(ctx, pw, encoded)
 	if err != nil {
 		if err == pwhash.ErrBusy {
 			return VerifyResult{}, authkit.WrapError(authkit.CodeBusy, "password verify busy", err)
