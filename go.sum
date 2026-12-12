@@ -1,5 +1,5 @@
-github.com/alicebob/miniredis/v2 v2.40.0 h1:6IgTQbvm2JiMYZ8yur/acNJzVjtSOWCelxXbk/LUBXc=
-github.com/alicebob/miniredis/v2 v2.40.0/go.mod h1:TcL7YfarKPGDAthEtl5NBeHZfeUQj6OXMm/+iu5cLMM=
+github.com/alicebob/miniredis/v2 v2.41.0 h1:LnpAh9DPc7EVkpykUnub2L+yPnZF1INHaNvdCMJSmqI=
+github.com/alicebob/miniredis/v2 v2.41.0/go.mod h1:TcL7YfarKPGDAthEtl5NBeHZfeUQj6OXMm/+iu5cLMM=
 github.com/andywang2011/go-crypto v0.4.0 h1:iTBJEl8hVKIzdfgFMR6PQtPHg9lXS+pvR6d1hGtn1co=
 github.com/andywang2011/go-crypto v0.4.0/go.mod h1:jjFxYUHyldD064CyMRws6i1Xg+76iRVTOcrJjmj4Cz4=
 github.com/andywang2011/go-oidc v0.5.0 h1:i6xr0Kj0Z6MDG+rrE+Jd90HaNxmysLcHYX6syJMjUB8=
