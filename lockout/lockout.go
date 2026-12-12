@@ -81,7 +81,7 @@ func (s *Service) FailCount(ctx context.Context, subject, identifier string) (in
 	}
 	n, convErr := strconv.Atoi(string(v))
 	if convErr != nil {
-		return 0, nil
+		return 0, fmt.Errorf("lockout: corrupt failure counter: %w", convErr)
 	}
 	return n, nil
 }

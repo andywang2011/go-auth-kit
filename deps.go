@@ -40,6 +40,7 @@ type Clock interface {
 // SystemClock uses time.Now.
 type SystemClock struct{}
 
+// Now returns the current time.
 func (SystemClock) Now() time.Time { return time.Now() }
 
 // Logger is a narrow logging port; implementations may no-op.
@@ -52,7 +53,10 @@ type Logger interface {
 // NopLogger discards all log lines.
 type NopLogger struct{}
 
-func (NopLogger) Info(string, ...any)  {}
+// Info discards the line.
+func (NopLogger) Info(string, ...any) {}
+
+// Warn discards the line.
 func (NopLogger) Warn(string, ...any)  {}
 func (NopLogger) Error(string, ...any) {}
 
@@ -76,6 +80,7 @@ type EventSink interface {
 // NopEventSink discards events.
 type NopEventSink struct{}
 
+// RecordLogin discards the event.
 func (NopEventSink) RecordLogin(context.Context, LoginEvent) error { return nil }
 
 // CaptchaVerifier verifies a captcha challenge (application-provided).
@@ -93,8 +98,8 @@ type KV interface {
 	Expire(ctx context.Context, key string, ttl time.Duration) error
 	ZAdd(ctx context.Context, key string, score float64, member string) error
 	ZRem(ctx context.Context, key string, members ...string) error
-	ZRangeByScore(ctx context.Context, key string, min, max float64) ([]string, error)
-	ZRemRangeByScore(ctx context.Context, key string, min, max float64) error
+	ZRangeByScore(ctx context.Context, key string, minScore, maxScore float64) ([]string, error)
+	ZRemRangeByScore(ctx context.Context, key string, minScore, maxScore float64) error
 }
 
 // ErrNotFound is returned by stores when a row is missing.

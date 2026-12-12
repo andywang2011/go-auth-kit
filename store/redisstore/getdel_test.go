@@ -31,8 +31,8 @@ type atomicGetDeleter interface {
 
 func TestKVSatisfiesAtomicGetDeleter(t *testing.T) {
 	kv, _ := newRealKV(t)
-	var any interface{} = kv
-	if _, ok := any.(atomicGetDeleter); !ok {
+	var v interface{} = kv
+	if _, ok := v.(atomicGetDeleter); !ok {
 		t.Fatal("redisstore.KV does not implement GetDel(ctx, key) ([]byte, error)")
 	}
 }

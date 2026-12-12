@@ -2,6 +2,7 @@ package gormstore
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/andywang2011/go-auth-kit/entity"
@@ -20,10 +21,10 @@ func NewMFAStore(db *gorm.DB) *MFAStore { return &MFAStore{db: db} }
 func (s *MFAStore) GetMFATOTP(ctx context.Context, subjectType string, subjectID int64) (*entity.MFATOTP, error) {
 	var row entity.MFATOTP
 	err := s.db.WithContext(ctx).Where("subject_type = ? AND subject_id = ?", subjectType, subjectID).First(&row).Error
-	if err != nil && err != gorm.ErrRecordNotFound {
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	if err == gorm.ErrRecordNotFound {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	return &row, nil

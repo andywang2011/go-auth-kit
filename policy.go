@@ -11,6 +11,7 @@ const (
 // CaptchaMode selects when captcha is required.
 type CaptchaMode string
 
+// Captcha modes.
 const (
 	CaptchaAlways    CaptchaMode = "always"
 	CaptchaThreshold CaptchaMode = "threshold"
@@ -19,6 +20,7 @@ const (
 // RedisDegradeMode controls lockout behavior when Redis fails.
 type RedisDegradeMode string
 
+// Redis degradation modes.
 const (
 	RedisDegradeCaptchaOnly RedisDegradeMode = "captcha_only"
 	RedisDegradeFailClosed  RedisDegradeMode = "fail_closed"
@@ -27,6 +29,7 @@ const (
 // IndexFailureMode controls session index write failures.
 type IndexFailureMode string
 
+// Session index failure modes.
 const (
 	IndexFail       IndexFailureMode = "fail"
 	IndexBestEffort IndexFailureMode = "best_effort"
@@ -35,6 +38,7 @@ const (
 // LogoutScope controls whether logout revokes one refresh family or all families.
 type LogoutScope string
 
+// Logout scopes.
 const (
 	LogoutAll    LogoutScope = "all"
 	LogoutFamily LogoutScope = "family"
@@ -43,6 +47,7 @@ const (
 // TicketConsumeOrder controls MFA ticket consumption vs verification order.
 type TicketConsumeOrder string
 
+// MFA ticket consumption orders.
 const (
 	TicketVerifyFirst  TicketConsumeOrder = "verify_first"
 	TicketConsumeFirst TicketConsumeOrder = "consume_first"
@@ -51,6 +56,7 @@ const (
 // ProvisionMode selects federated first-login account creation.
 type ProvisionMode string
 
+// Federated provisioning modes.
 const (
 	ProvisionPendingJIT   ProvisionMode = "pending_jit"
 	ProvisionAutoRegister ProvisionMode = "auto_register"
@@ -60,6 +66,7 @@ const (
 // WebSignRedisErrorMode selects websign nonce store failure behavior.
 type WebSignRedisErrorMode string
 
+// Websign nonce store failure modes.
 const (
 	WebSignRedisDeny  WebSignRedisErrorMode = "deny"
 	WebSignRedisAllow WebSignRedisErrorMode = "allow"

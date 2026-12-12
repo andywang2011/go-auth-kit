@@ -201,8 +201,8 @@ func TestLinkKeyMerge(t *testing.T) {
 	}
 }
 
-// T1-1-followup S-104: 邮箱匹配只信 IdP 已验证的邮箱；未验证的邮箱不能触发绑定票据，
-// 也不能作为新账号的邮箱写入（否则可抢占他人邮箱）。
+// T1-1-followup S-104: email matching trusts only IdP-verified emails; an unverified email cannot trigger a binding ticket,
+// nor be written as the new account's email (otherwise someone else's email could be claimed).
 func TestUnverifiedEmailDoesNotMatchExistingAccount(t *testing.T) {
 	accounts := newAccounts()
 	accounts.byIdent["a@x.com"] = &authkit.Account{ID: 99, Email: "a@x.com"}

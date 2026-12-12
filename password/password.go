@@ -2,6 +2,7 @@ package password
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -96,7 +97,7 @@ func (s *Service) Hash(ctx context.Context, pw string) (string, error) {
 	}
 	h, err := pwhash.HashContext(ctx, pw)
 	if err != nil {
-		if err == pwhash.ErrBusy {
+		if errors.Is(err, pwhash.ErrBusy) {
 			return "", authkit.WrapError(authkit.CodeBusy, "password hash busy", err)
 		}
 		return "", authkit.WrapError(authkit.CodeInternal, "hash failed", err)
@@ -118,10 +119,10 @@ func (s *Service) Verify(ctx context.Context, pw, encoded string) (VerifyResult,
 	}
 	ok, needsUpgrade, err := pwhash.VerifyContext(ctx, pw, encoded)
 	if err != nil {
-		if err == pwhash.ErrBusy {
+		if errors.Is(err, pwhash.ErrBusy) {
 			return VerifyResult{}, authkit.WrapError(authkit.CodeBusy, "password verify busy", err)
 		}
-		if err == pwhash.ErrParamsTooLarge {
+		if errors.Is(err, pwhash.ErrParamsTooLarge) {
 			return VerifyResult{}, authkit.WrapError(authkit.CodeInternal, "unsafe hash params", err)
 		}
 		return VerifyResult{}, authkit.WrapError(authkit.CodeInternal, "verify failed", err)
@@ -148,7 +149,7 @@ func (s *Service) MaybeUpgrade(ctx context.Context, pw string, vr VerifyResult) 
 	}
 	h, err := pwhash.HashContext(ctx, pw)
 	if err != nil {
-		if err == pwhash.ErrBusy {
+		if errors.Is(err, pwhash.ErrBusy) {
 			return "", false, authkit.WrapError(authkit.CodeBusy, "password hash busy", err)
 		}
 		return "", false, authkit.WrapError(authkit.CodeInternal, "hash failed", err)

@@ -256,7 +256,7 @@ func TestAutoRegisterDuplicateIdentityResolvesToWinner(t *testing.T) {
 	if len(acc.byID) != 0 {
 		t.Fatalf("loser's account survived: %+v", acc.byID)
 	}
-	rows, _ := ids.MemIdentity.ListBySubject(context.Background(), authkit.SubjectMember, 500)
+	rows, _ := ids.ListBySubject(context.Background(), authkit.SubjectMember, 500)
 	if len(rows) != 1 {
 		t.Fatalf("identity rows for subject 500 = %d, want 1", len(rows))
 	}

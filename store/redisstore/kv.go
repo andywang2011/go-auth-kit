@@ -2,6 +2,7 @@ package redisstore
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
@@ -30,7 +31,7 @@ return n
 // Get implements authkit.KV.
 func (k *KV) Get(ctx context.Context, key string) ([]byte, error) {
 	b, err := k.rdb.Get(ctx, key).Bytes()
-	if err == redis.Nil {
+	if errors.Is(err, redis.Nil) {
 		return nil, nil
 	}
 	return b, err
@@ -41,7 +42,7 @@ func (k *KV) Get(ctx context.Context, key string) ([]byte, error) {
 // (nil, nil); redis.Nil is never surfaced as an error.
 func (k *KV) GetDel(ctx context.Context, key string) ([]byte, error) {
 	b, err := k.rdb.GetDel(ctx, key).Bytes()
-	if err == redis.Nil {
+	if errors.Is(err, redis.Nil) {
 		return nil, nil
 	}
 	return b, err
@@ -92,16 +93,16 @@ func (k *KV) ZRem(ctx context.Context, key string, members ...string) error {
 }
 
 // ZRangeByScore implements authkit.KV.
-func (k *KV) ZRangeByScore(ctx context.Context, key string, min, max float64) ([]string, error) {
+func (k *KV) ZRangeByScore(ctx context.Context, key string, minScore, maxScore float64) ([]string, error) {
 	return k.rdb.ZRangeByScore(ctx, key, &redis.ZRangeBy{
-		Min: formatFloat(min),
-		Max: formatFloat(max),
+		Min: formatFloat(minScore),
+		Max: formatFloat(maxScore),
 	}).Result()
 }
 
 // ZRemRangeByScore implements authkit.KV.
-func (k *KV) ZRemRangeByScore(ctx context.Context, key string, min, max float64) error {
-	return k.rdb.ZRemRangeByScore(ctx, key, formatFloat(min), formatFloat(max)).Err()
+func (k *KV) ZRemRangeByScore(ctx context.Context, key string, minScore, maxScore float64) error {
+	return k.rdb.ZRemRangeByScore(ctx, key, formatFloat(minScore), formatFloat(maxScore)).Err()
 }
 
 func formatFloat(f float64) string {

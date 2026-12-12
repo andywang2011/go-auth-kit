@@ -21,6 +21,7 @@ type RefreshToken struct {
 // TableName returns auth_refresh_token.
 func (RefreshToken) TableName() string { return "auth_refresh_token" }
 
+// Column names of auth_refresh_token.
 const (
 	AuthRefreshTokenColID          = "id"
 	AuthRefreshTokenColTokenHash   = "token_hash"

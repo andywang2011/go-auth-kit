@@ -10,7 +10,7 @@ import (
 	"github.com/andywang2011/go-auth-kit/store/gormstore"
 )
 
-// T1-1-followup S-104: TxRunner 让“建号 + 写身份”在同一事务里；失败回滚。
+// T1-1-followup S-104: TxRunner puts account creation and identity linking in one transaction; failure rolls back.
 func TestTxRunner_CommitAndRollback(t *testing.T) {
 	db := openDB(t)
 	tx := gormstore.NewTxRunner(db)

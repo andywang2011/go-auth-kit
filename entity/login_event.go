@@ -18,6 +18,7 @@ type LoginEvent struct {
 // TableName returns auth_login_event.
 func (LoginEvent) TableName() string { return "auth_login_event" }
 
+// Login result values.
 const (
 	LoginResultSuccess = "success"
 	LoginResultFail    = "fail"

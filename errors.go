@@ -9,6 +9,7 @@ import (
 // Applications map Code values to their own errcode package.
 type Code string
 
+// Codes returned in Error.Code.
 const (
 	CodeInvalidParam          Code = "invalid_param"
 	CodeUnauthorized          Code = "unauthorized"
@@ -58,6 +59,7 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Cause }
 
+// Is reports whether target is an *Error with the same Code.
 func (e *Error) Is(target error) bool {
 	t, ok := target.(*Error)
 	if !ok || e == nil || t == nil {

@@ -2,6 +2,7 @@ package gormstore
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/andywang2011/go-auth-kit/entity"
@@ -30,10 +31,10 @@ func (s *RefreshStore) Create(ctx context.Context, row *entity.RefreshToken) (in
 func (s *RefreshStore) GetByHash(ctx context.Context, hash string) (*entity.RefreshToken, error) {
 	var row entity.RefreshToken
 	err := s.db.WithContext(ctx).Where("token_hash = ?", hash).First(&row).Error
-	if err != nil && err != gorm.ErrRecordNotFound {
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	if err == gorm.ErrRecordNotFound {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	return &row, nil

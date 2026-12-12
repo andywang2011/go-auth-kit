@@ -36,6 +36,7 @@ func RefreshCookie(name, value, path string, maxAgeSec int, secure bool) CookieA
 
 // Apply writes attrs onto an http.ResponseWriter via http.SetCookie.
 func (a CookieAttrs) Apply(w http.ResponseWriter) {
+	//nolint:gosec // G124: Secure is caller-controlled (false only in development); HttpOnly and SameSite come from RefreshCookie
 	http.SetCookie(w, &http.Cookie{
 		Name:     a.Name,
 		Value:    a.Value,

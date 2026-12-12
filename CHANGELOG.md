@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `lockout.Service.FailCount` returns an error for a non-numeric counter instead of treating it as zero failures (fail closed).
+
 ## [0.4.0] - 2026-12-12
 
 ### Changed (BREAKING)

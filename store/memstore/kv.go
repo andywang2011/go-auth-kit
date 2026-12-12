@@ -190,13 +190,13 @@ func (k *KV) ZRem(_ context.Context, key string, members ...string) error {
 }
 
 // ZRangeByScore implements authkit.KV.
-func (k *KV) ZRangeByScore(_ context.Context, key string, min, max float64) ([]string, error) {
+func (k *KV) ZRangeByScore(_ context.Context, key string, minScore, maxScore float64) ([]string, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	z := k.zsets[key]
 	var out []string
 	for m, s := range z {
-		if s >= min && s <= max {
+		if s >= minScore && s <= maxScore {
 			out = append(out, m)
 		}
 	}
@@ -204,12 +204,12 @@ func (k *KV) ZRangeByScore(_ context.Context, key string, min, max float64) ([]s
 }
 
 // ZRemRangeByScore implements authkit.KV.
-func (k *KV) ZRemRangeByScore(_ context.Context, key string, min, max float64) error {
+func (k *KV) ZRemRangeByScore(_ context.Context, key string, minScore, maxScore float64) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	z := k.zsets[key]
 	for m, s := range z {
-		if s >= min && s <= max {
+		if s >= minScore && s <= maxScore {
 			delete(z, m)
 		}
 	}

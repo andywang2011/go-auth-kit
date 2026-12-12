@@ -252,7 +252,7 @@ func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Re
 			return &Result{SubjectType: existing.SubjectType, SubjectID: existing.SubjectID, Profile: prof}, nil
 		}
 	}
-	// 只信 IdP 已验证的邮箱：未验证的邮箱不能用来匹配已有账号。
+	// Trust only emails the IdP has verified: an unverified email cannot match an existing account.
 	if prof.Email != "" && prof.EmailVerified && s.accounts != nil {
 		acc, err := s.accounts.FindByIdentifier(ctx, s.subject, strings.ToLower(prof.Email))
 		if err != nil {
@@ -358,7 +358,7 @@ func (s *Service) issueBindTicket(ctx context.Context, prof *provider.Profile) (
 func profileMap(p *provider.Profile) map[string]any {
 	email := p.Email
 	if !p.EmailVerified {
-		email = "" // 未验证的邮箱不写入新账号，避免抢占他人邮箱
+		email = "" // an unverified email is not written to a new account, which prevents claiming someone else's email
 	}
 	return map[string]any{
 		"provider": p.Provider,

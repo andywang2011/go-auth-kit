@@ -47,7 +47,7 @@ func TestValidateNew_CheckBreachedUsesBuiltIn(t *testing.T) {
 	if err := svc.ValidateNew("tr0ub4dor&3-horse"); err != nil {
 		t.Fatalf("strong password rejected: %v", err)
 	}
-	// 长度检查仍然优先生效。
+	// The length check still takes precedence.
 	if err := svc.ValidateNew("short"); authkit.CodeOf(err) != authkit.CodePasswordWeak {
 		t.Fatalf("short: %v", err)
 	}
@@ -59,11 +59,11 @@ func TestValidateNew_InjectedBlocklistAppliesWithoutPolicyFlag(t *testing.T) {
 	if err := svc.ValidateNew("corp-winter-2026"); authkit.CodeOf(err) != authkit.CodePasswordWeak {
 		t.Fatalf("injected entry must be rejected, got %v", err)
 	}
-	// 注入的列表替换内置列表。
+	// An injected list replaces the built-in list.
 	if err := svc.ValidateNew("password123"); err != nil {
 		t.Fatalf("injected list replaces built-in: %v", err)
 	}
-	// nil 恢复默认（策略开关关闭 → 不查表）。
+	// nil restores the default (policy switch off: no list lookup).
 	svc.WithBlocklist(nil)
 	if err := svc.ValidateNew("corp-winter-2026"); err != nil {
 		t.Fatalf("nil must clear injected list: %v", err)
@@ -85,11 +85,11 @@ func TestValidateChange(t *testing.T) {
 	if err := svc.ValidateChange(ctx, "another-Str0ng-pass", cur); err != nil {
 		t.Fatalf("different password must pass: %v", err)
 	}
-	// 没有当前哈希（首次设置）时只做强度校验。
+	// Without a current hash (first-time set) only the strength check runs.
 	if err := svc.ValidateChange(ctx, "another-Str0ng-pass", ""); err != nil {
 		t.Fatalf("empty current hash: %v", err)
 	}
-	// 强度校验失败优先返回。
+	// A failed strength check is returned first.
 	if err := svc.ValidateChange(ctx, "password123", cur); authkit.CodeOf(err) != authkit.CodePasswordWeak {
 		t.Fatalf("weak new password: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestValidateChange(t *testing.T) {
 
 func TestValidateChange_VerifyErrorFailsClosed(t *testing.T) {
 	svc := password.New(authkit.AdminPolicy().Password, nil)
-	// argon2id 参数超上限的存量哈希：无法验证，必须返回错误而不是放行。
+	// A stored hash whose argon2id parameters exceed the limits cannot be verified: it must return an error, not be let through.
 	bad := "$argon2id$v=19$m=4194304,t=100,p=64$c29tZXNhbHRzb21lc2FsdA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	if err := svc.ValidateChange(context.Background(), "another-Str0ng-pass", bad); err == nil {
 		t.Fatal("unverifiable current hash must fail closed")
