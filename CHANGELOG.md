@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
 ### Changed (breaking)
 
 - Removed the exported `entity` package. It held GORM/JSON-tagged table structs, which tied the public API to one persistence layout. Domain types now live beside the ports that use them and carry no persistence tags: `refresh.Token` (was `entity.RefreshToken`), `mfa.TOTP` (`entity.MFATOTP`; `Enabled` is now a `bool`), `mfa.RecoveryCode`, `federated.Identity`.
