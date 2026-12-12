@@ -17,7 +17,7 @@ jobs:
         module: [".", "store/gormstore"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: ${{ matrix.module }}/go.mod
       # Test the nested module against this checkout, not the published root tag.
