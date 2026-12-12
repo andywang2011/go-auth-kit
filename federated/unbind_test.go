@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	authkit "github.com/andywang2011/go-auth-kit"
-	"github.com/andywang2011/go-auth-kit/entity"
 	"github.com/andywang2011/go-auth-kit/federated"
 	"github.com/andywang2011/go-auth-kit/store/memstore"
 )
@@ -19,7 +18,7 @@ func newUnbindSvc(ids federated.IdentityStore) *federated.Service {
 
 func addIdentity(t *testing.T, ids federated.IdentityStore, subjectType string, subjectID int64, sub string) int64 {
 	t.Helper()
-	id, err := ids.Create(context.Background(), &entity.Identity{
+	id, err := ids.Create(context.Background(), &federated.Identity{
 		SubjectType: subjectType, SubjectID: subjectID, Provider: "google", ProviderFamily: "google", ProviderSub: sub,
 	})
 	if err != nil {

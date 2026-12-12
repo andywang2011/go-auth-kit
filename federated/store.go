@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"time"
-
-	"github.com/andywang2011/go-auth-kit/entity"
 )
 
 // StatePayload is stored for OAuth/SSO round-trips.
@@ -49,10 +47,10 @@ var ErrIdentityExists = errors.New("federated: identity already exists")
 // IdentityStore persists auth_identity rows. Create must enforce uniqueness of
 // (subject_type, provider, provider_sub) and report a violation as ErrIdentityExists.
 type IdentityStore interface {
-	Create(ctx context.Context, row *entity.Identity) (int64, error)
-	GetByProviderSub(ctx context.Context, subjectType, provider, providerSub string) (*entity.Identity, error)
-	GetByLinkKey(ctx context.Context, subjectType, family, linkKey string) (*entity.Identity, error)
-	ListBySubject(ctx context.Context, subjectType string, subjectID int64) ([]*entity.Identity, error)
+	Create(ctx context.Context, row *Identity) (int64, error)
+	GetByProviderSub(ctx context.Context, subjectType, provider, providerSub string) (*Identity, error)
+	GetByLinkKey(ctx context.Context, subjectType, family, linkKey string) (*Identity, error)
+	ListBySubject(ctx context.Context, subjectType string, subjectID int64) ([]*Identity, error)
 	// Delete removes the row matching subject_type + subject_id + id and returns
 	// the number of rows removed; 0 means no such identity for that subject.
 	Delete(ctx context.Context, subjectType string, subjectID, id int64) (int64, error)

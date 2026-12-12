@@ -19,13 +19,13 @@ go doc ./token
 
 ## 设计约束
 
-- `entity` 只放带 gorm tag 的纯结构体，不 import gorm；表名/列名稳定，新增列通过 `store/gormstore/migrations` 追加。
+- 领域类型（`refresh.Token`、`mfa.TOTP`/`mfa.RecoveryCode`、`federated.Identity`）不带 gorm/json tag；gorm 行类型只在 `store/gormstore/internal/model`，经映射转换；表名/列名稳定，新增列通过 `store/gormstore/migrations`（`migrations.FS` 可直接给迁移工具）追加。
 - 存储通过接口注入（memstore / redisstore / gormstore）；库不读 env、无 Fatal、无单例。
 - 密码、令牌、TOTP 密钥不进日志与错误信息。
 
 ## 改库规则
 
-- 校验语义、`entity` 列、store 接口变更 = 破坏性 → CHANGELOG + major；行为变更 → CHANGELOG + 提醒人打 tag。
+- 校验语义、表列、store 接口与领域类型变更 = 破坏性 → CHANGELOG + major；行为变更 → CHANGELOG + 提醒人打 tag。
 - 根 module 与 gormstore 分开打 tag（`vX.Y.Z` / `store/gormstore/vX.Y.Z`）；不碰应用侧 go.mod、不加 replace。
 
 ## 文档索引

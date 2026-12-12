@@ -9,7 +9,6 @@ import (
 func TestCorePackagesDoNotImportInfra(t *testing.T) {
 	pkgs := []string{
 		"github.com/andywang2011/go-auth-kit",
-		"github.com/andywang2011/go-auth-kit/entity",
 		"github.com/andywang2011/go-auth-kit/store/memstore",
 		"github.com/andywang2011/go-auth-kit/password",
 		"github.com/andywang2011/go-auth-kit/lockout",

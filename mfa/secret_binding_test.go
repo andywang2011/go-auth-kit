@@ -31,7 +31,7 @@ func TestSecretCiphertextIsBoundToItsSubject(t *testing.T) {
 	attacker, _ := db.GetMFATOTP(ctx, "admin", 2)
 	moved := *victim
 	moved.SecretEnc = attacker.SecretEnc
-	if _, err := store.Upsert(ctx, &moved); err != nil {
+	if _, err := store.Upsert(ctx, (*mfa.TOTP)(&moved)); err != nil {
 		t.Fatal(err)
 	}
 	code, err := totp.GenerateCode(attackerSecret, time.Now())

@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/andywang2011/go-auth-kit/entity"
 	"github.com/andywang2011/go-auth-kit/store/memstore"
 )
 
@@ -13,12 +12,13 @@ type memTotp struct{ s *memstore.Store }
 // NewMemTotp adapts memstore to TotpStore.
 func NewMemTotp(s *memstore.Store) TotpStore { return memTotp{s} }
 
-func (m memTotp) GetBySubject(ctx context.Context, subjectType string, subjectID int64) (*entity.MFATOTP, error) {
-	return m.s.GetMFATOTP(ctx, subjectType, subjectID)
+func (m memTotp) GetBySubject(ctx context.Context, subjectType string, subjectID int64) (*TOTP, error) {
+	row, err := m.s.GetMFATOTP(ctx, subjectType, subjectID)
+	return (*TOTP)(row), err
 }
 
-func (m memTotp) Upsert(ctx context.Context, row *entity.MFATOTP) (int64, error) {
-	return m.s.UpsertMFATOTP(ctx, row)
+func (m memTotp) Upsert(ctx context.Context, row *TOTP) (int64, error) {
+	return m.s.UpsertMFATOTP(ctx, (*memstore.TOTPRow)(row))
 }
 
 type memRecovery struct{ s *memstore.Store }
@@ -26,8 +26,12 @@ type memRecovery struct{ s *memstore.Store }
 // NewMemRecovery adapts memstore to RecoveryStore.
 func NewMemRecovery(s *memstore.Store) RecoveryStore { return memRecovery{s} }
 
-func (m memRecovery) CreateMany(ctx context.Context, rows []*entity.RecoveryCode) error {
-	return m.s.CreateRecoveryCodes(ctx, rows)
+func (m memRecovery) CreateMany(ctx context.Context, rows []*RecoveryCode) error {
+	mem := make([]*memstore.RecoveryRow, len(rows))
+	for i, r := range rows {
+		mem[i] = (*memstore.RecoveryRow)(r)
+	}
+	return m.s.CreateRecoveryCodes(ctx, mem)
 }
 
 func (m memRecovery) Consume(ctx context.Context, subjectType string, subjectID int64, codeHash string) (bool, error) {

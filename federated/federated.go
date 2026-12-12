@@ -12,7 +12,6 @@ import (
 	"time"
 
 	authkit "github.com/andywang2011/go-auth-kit"
-	"github.com/andywang2011/go-auth-kit/entity"
 	"github.com/andywang2011/go-oidc/provider"
 )
 
@@ -194,7 +193,7 @@ func (s *Service) BindConfirm(ctx context.Context, ticket string, subjectID int6
 }
 
 // ListIdentities lists linked identities.
-func (s *Service) ListIdentities(ctx context.Context, subjectID int64) ([]*entity.Identity, error) {
+func (s *Service) ListIdentities(ctx context.Context, subjectID int64) ([]*Identity, error) {
 	return s.identities.ListBySubject(ctx, s.subject, subjectID)
 }
 
@@ -325,7 +324,7 @@ func (s *Service) linkIdentity(ctx context.Context, subjectType string, subjectI
 		lk := prof.LinkKey
 		link = &lk
 	}
-	return s.identities.Create(ctx, &entity.Identity{
+	return s.identities.Create(ctx, &Identity{
 		SubjectType:    subjectType,
 		SubjectID:      subjectID,
 		Provider:       prof.Provider,

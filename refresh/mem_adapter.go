@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/andywang2011/go-auth-kit/entity"
 	"github.com/andywang2011/go-auth-kit/store/memstore"
 )
 
@@ -15,12 +14,13 @@ func NewMemStore(s *memstore.Store) Store {
 	return memStoreAdapter{s}
 }
 
-func (a memStoreAdapter) Create(ctx context.Context, row *entity.RefreshToken) (int64, error) {
-	return a.s.CreateRefresh(ctx, row)
+func (a memStoreAdapter) Create(ctx context.Context, row *Token) (int64, error) {
+	return a.s.CreateRefresh(ctx, (*memstore.RefreshRow)(row))
 }
 
-func (a memStoreAdapter) GetByHash(ctx context.Context, hash string) (*entity.RefreshToken, error) {
-	return a.s.GetRefreshByHash(ctx, hash)
+func (a memStoreAdapter) GetByHash(ctx context.Context, hash string) (*Token, error) {
+	row, err := a.s.GetRefreshByHash(ctx, hash)
+	return (*Token)(row), err
 }
 
 func (a memStoreAdapter) RevokeIfActive(ctx context.Context, id int64, revokedAt time.Time, replacedBy *int64) (int64, error) {

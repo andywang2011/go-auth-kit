@@ -10,7 +10,6 @@ import (
 	"time"
 
 	authkit "github.com/andywang2011/go-auth-kit"
-	"github.com/andywang2011/go-auth-kit/entity"
 	"github.com/andywang2011/go-auth-kit/session"
 )
 
@@ -72,7 +71,7 @@ func newRaw(n int) (raw, hash string, err error) {
 	return raw, hashToken(raw), nil
 }
 
-func familyOf(row *entity.RefreshToken) string {
+func familyOf(row *Token) string {
 	if row.FamilyID != "" {
 		return row.FamilyID
 	}
@@ -135,7 +134,7 @@ func (s *Service) Issue(ctx context.Context, data session.Data, withRefresh bool
 	if family == "" {
 		family = hash[:16]
 	}
-	row := &entity.RefreshToken{
+	row := &Token{
 		TokenHash:   hash,
 		FamilyID:    family,
 		SubjectType: data.SubjectType,
@@ -208,7 +207,7 @@ func (s *Service) Refresh(ctx context.Context, rawRefresh, device, ip, ua string
 	if err != nil {
 		return nil, authkit.WrapError(authkit.CodeInternal, "generate refresh", err)
 	}
-	newRow := &entity.RefreshToken{
+	newRow := &Token{
 		TokenHash:   newHash,
 		FamilyID:    family,
 		SubjectType: row.SubjectType,
@@ -245,7 +244,7 @@ func (s *Service) Refresh(ctx context.Context, rawRefresh, device, ip, ua string
 	}, nil
 }
 
-func (s *Service) handleReuse(ctx context.Context, row *entity.RefreshToken, ip, ua string) error {
+func (s *Service) handleReuse(ctx context.Context, row *Token, ip, ua string) error {
 	family := familyOf(row)
 	now := s.clock.Now()
 	_ = s.store.RevokeFamily(ctx, family, now)

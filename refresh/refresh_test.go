@@ -8,7 +8,6 @@ import (
 	"time"
 
 	authkit "github.com/andywang2011/go-auth-kit"
-	"github.com/andywang2011/go-auth-kit/entity"
 	"github.com/andywang2011/go-auth-kit/refresh"
 	"github.com/andywang2011/go-auth-kit/session"
 	"github.com/andywang2011/go-auth-kit/store/memstore"
@@ -76,7 +75,7 @@ func TestExpired(t *testing.T) {
 	svc := refresh.New(refresh.NewMemStore(db), sess, p, nil, nil, nil)
 	ctx := context.Background()
 	raw := "expired-refresh-token-01234567890123456789012345678901"
-	_, err := db.CreateRefresh(ctx, &entity.RefreshToken{
+	_, err := db.CreateRefresh(ctx, &memstore.RefreshRow{
 		TokenHash:   session.HashToken(raw),
 		FamilyID:    "fam1",
 		SubjectType: "member",

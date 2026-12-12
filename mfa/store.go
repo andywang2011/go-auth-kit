@@ -3,8 +3,6 @@ package mfa
 import (
 	"context"
 	"time"
-
-	"github.com/andywang2011/go-auth-kit/entity"
 )
 
 // Cipher encrypts TOTP secrets at rest. aad binds the ciphertext to its owner;
@@ -16,13 +14,13 @@ type Cipher interface {
 
 // TotpStore persists auth_mfa_totp rows.
 type TotpStore interface {
-	GetBySubject(ctx context.Context, subjectType string, subjectID int64) (*entity.MFATOTP, error)
-	Upsert(ctx context.Context, row *entity.MFATOTP) (int64, error)
+	GetBySubject(ctx context.Context, subjectType string, subjectID int64) (*TOTP, error)
+	Upsert(ctx context.Context, row *TOTP) (int64, error)
 }
 
 // RecoveryStore persists recovery codes (hashes only).
 type RecoveryStore interface {
-	CreateMany(ctx context.Context, rows []*entity.RecoveryCode) error
+	CreateMany(ctx context.Context, rows []*RecoveryCode) error
 	Consume(ctx context.Context, subjectType string, subjectID int64, codeHash string) (bool, error)
 	InvalidateBySubject(ctx context.Context, subjectType string, subjectID int64) error
 }

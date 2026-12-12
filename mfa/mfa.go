@@ -11,7 +11,6 @@ import (
 	"time"
 
 	authkit "github.com/andywang2011/go-auth-kit"
-	"github.com/andywang2011/go-auth-kit/entity"
 	"github.com/andywang2011/go-crypto/field"
 	"github.com/pquerna/otp/totp"
 )
@@ -84,7 +83,7 @@ func (s *Service) Setup(ctx context.Context, subjectType string, subjectID int64
 	if err != nil {
 		return "", "", err
 	}
-	if existing != nil && existing.Enabled == 1 {
+	if existing != nil && existing.Enabled {
 		return "", "", authkit.NewError(authkit.CodeForbidden, "mfa already enabled")
 	}
 	issuer := s.policy.Issuer
@@ -99,11 +98,11 @@ func (s *Service) Setup(ctx context.Context, subjectType string, subjectID int64
 	if err != nil {
 		return "", "", authkit.WrapError(authkit.CodeInternal, "encrypt secret", err)
 	}
-	_, err = s.totp.Upsert(ctx, &entity.MFATOTP{
+	_, err = s.totp.Upsert(ctx, &TOTP{
 		SubjectType: subjectType,
 		SubjectID:   subjectID,
 		SecretEnc:   enc,
-		Enabled:     0,
+		Enabled:     false,
 	})
 	if err != nil {
 		return "", "", err
@@ -127,7 +126,7 @@ func (s *Service) Enable(ctx context.Context, subjectType string, subjectID int6
 	if err != nil || row == nil {
 		return nil, authkit.NewError(authkit.CodeNotFound, "mfa not setup")
 	}
-	row.Enabled = 1
+	row.Enabled = true
 	if _, err := s.totp.Upsert(ctx, row); err != nil {
 		return nil, err
 	}
@@ -139,7 +138,7 @@ func (s *Service) Enable(ctx context.Context, subjectType string, subjectID int6
 
 func (s *Service) issueRecovery(ctx context.Context, subjectType string, subjectID int64) ([]string, error) {
 	plain := make([]string, 0, s.policy.RecoveryCodeCount)
-	rows := make([]*entity.RecoveryCode, 0, s.policy.RecoveryCodeCount)
+	rows := make([]*RecoveryCode, 0, s.policy.RecoveryCodeCount)
 	for i := 0; i < s.policy.RecoveryCodeCount; i++ {
 		b := make([]byte, 5)
 		if _, err := rand.Read(b); err != nil {
@@ -147,7 +146,7 @@ func (s *Service) issueRecovery(ctx context.Context, subjectType string, subject
 		}
 		code := hex.EncodeToString(b)
 		plain = append(plain, code)
-		rows = append(rows, &entity.RecoveryCode{
+		rows = append(rows, &RecoveryCode{
 			SubjectType: subjectType,
 			SubjectID:   subjectID,
 			CodeHash:    hashCode(code),
@@ -291,7 +290,7 @@ func (s *Service) NeedsSetup(ctx context.Context, subjectType string, subjectID 
 	if err != nil {
 		return false, err
 	}
-	return row == nil || row.Enabled != 1, nil
+	return row == nil || !row.Enabled, nil
 }
 
 // claimAttempt atomically increments the attempt counter and rejects once the

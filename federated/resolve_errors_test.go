@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	authkit "github.com/andywang2011/go-auth-kit"
-	"github.com/andywang2011/go-auth-kit/entity"
 	"github.com/andywang2011/go-auth-kit/federated"
 	"github.com/andywang2011/go-oidc/provider"
 )
@@ -27,21 +26,21 @@ func newFaultyIdentity() *faultyIdentity {
 	return &faultyIdentity{MemIdentity: federated.NewMemIdentity()}
 }
 
-func (f *faultyIdentity) GetByProviderSub(ctx context.Context, st, p, sub string) (*entity.Identity, error) {
+func (f *faultyIdentity) GetByProviderSub(ctx context.Context, st, p, sub string) (*federated.Identity, error) {
 	if f.getSubErr != nil {
 		return nil, f.getSubErr
 	}
 	return f.MemIdentity.GetByProviderSub(ctx, st, p, sub)
 }
 
-func (f *faultyIdentity) GetByLinkKey(ctx context.Context, st, family, key string) (*entity.Identity, error) {
+func (f *faultyIdentity) GetByLinkKey(ctx context.Context, st, family, key string) (*federated.Identity, error) {
 	if f.linkKeyErr != nil {
 		return nil, f.linkKeyErr
 	}
 	return f.MemIdentity.GetByLinkKey(ctx, st, family, key)
 }
 
-func (f *faultyIdentity) Create(ctx context.Context, row *entity.Identity) (int64, error) {
+func (f *faultyIdentity) Create(ctx context.Context, row *federated.Identity) (int64, error) {
 	f.creates.Add(1)
 	if f.createErr != nil {
 		return 0, f.createErr
@@ -107,7 +106,7 @@ func TestResolveLoginProviderSubLookupErrorDoesNotRegister(t *testing.T) {
 func TestResolveLoginLinkKeyLookupErrorDoesNotRegister(t *testing.T) {
 	ids := newFaultyIdentity()
 	lk := "union-1"
-	if _, err := ids.MemIdentity.Create(context.Background(), &entity.Identity{
+	if _, err := ids.MemIdentity.Create(context.Background(), &federated.Identity{
 		SubjectType: authkit.SubjectMember, SubjectID: 1, Provider: "wechat", ProviderFamily: "wechat", ProviderSub: "oa1", LinkKey: &lk,
 	}); err != nil {
 		t.Fatal(err)
@@ -128,7 +127,7 @@ func TestResolveLoginLinkKeyLookupErrorDoesNotRegister(t *testing.T) {
 func TestResolveLoginLinkKeyMergeFailureIsReturned(t *testing.T) {
 	ids := newFaultyIdentity()
 	lk := "union-1"
-	if _, err := ids.MemIdentity.Create(context.Background(), &entity.Identity{
+	if _, err := ids.MemIdentity.Create(context.Background(), &federated.Identity{
 		SubjectType: authkit.SubjectMember, SubjectID: 1, Provider: "wechat", ProviderFamily: "wechat", ProviderSub: "oa1", LinkKey: &lk,
 	}); err != nil {
 		t.Fatal(err)
@@ -228,7 +227,7 @@ type staleReadIdentity struct {
 	stale atomic.Bool
 }
 
-func (s *staleReadIdentity) GetByProviderSub(ctx context.Context, st, p, sub string) (*entity.Identity, error) {
+func (s *staleReadIdentity) GetByProviderSub(ctx context.Context, st, p, sub string) (*federated.Identity, error) {
 	if s.stale.CompareAndSwap(true, false) {
 		return nil, nil
 	}
@@ -277,7 +276,7 @@ func TestAutoRegisterDuplicateWithoutWinnerIsError(t *testing.T) {
 func TestMemIdentityEnforcesProviderSubUniqueness(t *testing.T) {
 	ids := federated.NewMemIdentity()
 	addIdentity(t, ids, authkit.SubjectMember, 1, "dup")
-	_, err := ids.Create(context.Background(), &entity.Identity{
+	_, err := ids.Create(context.Background(), &federated.Identity{
 		SubjectType: authkit.SubjectMember, SubjectID: 2, Provider: "google", ProviderFamily: "google", ProviderSub: "dup",
 	})
 	if !errors.Is(err, federated.ErrIdentityExists) {

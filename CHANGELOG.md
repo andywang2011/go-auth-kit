@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- Removed the exported `entity` package. It held GORM/JSON-tagged table structs, which tied the public API to one persistence layout. Domain types now live beside the ports that use them and carry no persistence tags: `refresh.Token` (was `entity.RefreshToken`), `mfa.TOTP` (`entity.MFATOTP`; `Enabled` is now a `bool`), `mfa.RecoveryCode`, `federated.Identity`.
+- `store/gormstore` keeps its GORM row types in `internal/model` and maps them to the domain types; its public methods now take and return the domain types. Applications that used `entity.*` as GORM models must define their own models.
+- Dropped `entity.Verification`, `entity.LoginEvent`, the `AuthRefreshTokenCol*` column constants and the Login* result/reason constants. Nothing in the kit used them; audit events are `authkit.LoginEvent` delivered through `authkit.EventSink`.
+- `memstore.Store` no longer has identity, login-event or verification tables; its rows are `memstore.RefreshRow`, `TOTPRow` and `RecoveryRow`. `refresh.NewMemStore`, `mfa.NewMemTotp` and `mfa.NewMemRecovery` are unchanged for callers.
+
+### Added
+
+- `gormstore.EventStore` (`NewEventStore(db)`): an `authkit.EventSink` that writes `auth_login_event`.
+- `gormstore/migrations.FS`: the SQL migrations as an `embed.FS`.
+
 ### Fixed
 
 - `lockout.Service.FailCount` returns an error for a non-numeric counter instead of treating it as zero failures (fail closed).
