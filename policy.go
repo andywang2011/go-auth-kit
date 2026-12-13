@@ -189,7 +189,7 @@ type Policy struct {
 	Subject   string
 }
 
-// AdminPolicy returns the stricter admin-facing defaults from SHARED_LIBS_DIFF.
+// AdminPolicy returns the stricter admin-facing defaults.
 func AdminPolicy() Policy {
 	return Policy{
 		Subject: SubjectAdmin,
@@ -256,7 +256,7 @@ func AdminPolicy() Policy {
 	}
 }
 
-// MemberPolicy returns member/app-facing defaults from SHARED_LIBS_DIFF.
+// MemberPolicy returns member/app-facing defaults.
 func MemberPolicy() Policy {
 	return Policy{
 		Subject: SubjectMember,
