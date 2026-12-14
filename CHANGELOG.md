@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-14
+
 ### Changed (breaking)
 
 - `websign` renamed to `reqsign` (it verifies signed requests from any client, not only web): `CodeWebSign*` → `CodeRequestSign*` (`request_sign_invalid` / `request_sign_replay`), `Policy.WebSign` → `Policy.RequestSign` (its `Enabled` → `Disabled`), `WebSignRedis*` → `KVError*`, nonce keys `websign:nonce:` → `reqsign:nonce:`. `LockoutPolicy.RedisDegrade` → `OnKVError`, `RedisDegrade*` → `KVDegrade*` (the store need not be Redis).

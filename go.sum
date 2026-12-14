@@ -1,5 +1,5 @@
-github.com/andywang2011/go-crypto v0.5.0 h1:FoGFgBurnkyGB+4sNxmKm3Ay8FNnwaH06+RG+cCkWzk=
-github.com/andywang2011/go-crypto v0.5.0/go.mod h1:jjFxYUHyldD064CyMRws6i1Xg+76iRVTOcrJjmj4Cz4=
+github.com/andywang2011/go-crypto v0.6.0 h1:aqi3bRB7GrW8nW2wM6kEFFOj1EjiCprpd2aGDjD3mXQ=
+github.com/andywang2011/go-crypto v0.6.0/go.mod h1:jjFxYUHyldD064CyMRws6i1Xg+76iRVTOcrJjmj4Cz4=
 github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc h1:biVzkmvwrH8WK8raXaxBx6fRVTlJILwEwQGL1I/ByEI=
 github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc/go.mod h1:paBWMcWSl3LHKBqUq+rly7CNSldXjb2rDl3JlRe0mD8=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
