@@ -6,31 +6,29 @@ import (
 	"testing"
 )
 
-func TestCorePackagesDoNotImportInfra(t *testing.T) {
-	pkgs := []string{
-		"github.com/andywang2011/go-auth-kit",
-		"github.com/andywang2011/go-auth-kit/store/memstore",
-		"github.com/andywang2011/go-auth-kit/password",
-		"github.com/andywang2011/go-auth-kit/lockout",
-		"github.com/andywang2011/go-auth-kit/captcha",
-		"github.com/andywang2011/go-auth-kit/session",
-		"github.com/andywang2011/go-auth-kit/refresh",
-		"github.com/andywang2011/go-auth-kit/mfa",
-		"github.com/andywang2011/go-auth-kit/websign",
-		"github.com/andywang2011/go-auth-kit/federated",
+// Every package of the root module (the store/gormstore and store/redisstore
+// modules are separate) must stay free of infrastructure and app frameworks,
+// so importing go-auth-kit never drags them into an application.
+func TestRootModuleStaysInfraFree(t *testing.T) {
+	out, err := exec.Command("go", "list", "./...").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list: %v\n%s", err, out)
 	}
 	forbidden := []string{
-		"gorm.io/gorm",
+		"gorm.io/",
 		"github.com/redis/go-redis",
 		"github.com/gin-gonic/gin",
 		"github.com/andywang2011/go-app-kit",
+		"github.com/andywang2011/go-oidc",
+		"github.com/andywang2011/go-httplib",
+		"github.com/andywang2011/go-logging",
 	}
-	for _, pkg := range pkgs {
-		out, err := exec.Command("go", "list", "-deps", pkg).CombinedOutput()
+	for _, pkg := range strings.Fields(string(out)) {
+		dout, err := exec.Command("go", "list", "-deps", pkg).CombinedOutput()
 		if err != nil {
-			t.Fatalf("go list -deps %s: %v\n%s", pkg, err, out)
+			t.Fatalf("go list -deps %s: %v\n%s", pkg, err, dout)
 		}
-		deps := string(out)
+		deps := string(dout)
 		for _, f := range forbidden {
 			if strings.Contains(deps, f) {
 				t.Errorf("%s depends on forbidden %s", pkg, f)

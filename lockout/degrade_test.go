@@ -12,7 +12,7 @@ import (
 func TestIsLockedFailClosedTreatsRedisErrorAsLocked(t *testing.T) {
 	kv := &errKV{KV: memstore.NewKV(), failGet: true}
 	p := authkit.MemberPolicy()
-	p.Lockout.RedisDegrade = authkit.RedisDegradeFailClosed
+	p.Lockout.OnKVError = authkit.KVDegradeFailClosed
 	svc := lockout.New(kv, p.Lockout, p.Captcha)
 	locked, err := svc.IsLocked(context.Background(), "login", "x")
 	if err == nil || !locked {
@@ -23,7 +23,7 @@ func TestIsLockedFailClosedTreatsRedisErrorAsLocked(t *testing.T) {
 func TestIsLockedCaptchaOnlyReturnsErrorUnlocked(t *testing.T) {
 	kv := &errKV{KV: memstore.NewKV(), failGet: true}
 	p := authkit.MemberPolicy()
-	p.Lockout.RedisDegrade = authkit.RedisDegradeCaptchaOnly
+	p.Lockout.OnKVError = authkit.KVDegradeCaptchaOnly
 	svc := lockout.New(kv, p.Lockout, p.Captcha)
 	locked, err := svc.IsLocked(context.Background(), "login", "x")
 	if err == nil || locked {

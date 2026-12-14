@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/andywang2011/go-auth-kit/federated"
 	"github.com/andywang2011/go-auth-kit/store/gormstore"
 	"github.com/andywang2011/go-auth-kit/store/gormstore/internal/model"
 )
@@ -45,5 +44,3 @@ func TestTxRunner_CommitAndRollback(t *testing.T) {
 		t.Fatal("outside a transaction the fallback db must be returned")
 	}
 }
-
-var _ federated.TxRunner = (*gormstore.TxRunner)(nil)

@@ -28,8 +28,8 @@ func New(kv authkit.KV, lock authkit.LockoutPolicy, captcha authkit.CaptchaPolic
 	if lock.LockDuration <= 0 {
 		lock.LockDuration = 15 * time.Minute
 	}
-	if lock.RedisDegrade == "" {
-		lock.RedisDegrade = authkit.RedisDegradeCaptchaOnly
+	if lock.OnKVError == "" {
+		lock.OnKVError = authkit.KVDegradeCaptchaOnly
 	}
 	if lock.KeyPrefix == "" {
 		lock.KeyPrefix = authkit.DefaultKeyPrefix
@@ -70,8 +70,8 @@ func (s *Service) ipFailKey(subject, identifier, ip string) string {
 
 // IsLocked reports whether subject+identifier is locked.
 //
-// On a KV error the error is always returned. With RedisDegradeFailClosed the
-// result is locked=true; with RedisDegradeCaptchaOnly it is locked=false and the
+// On a KV error the error is always returned. With KVDegradeFailClosed the
+// result is locked=true; with KVDegradeCaptchaOnly it is locked=false and the
 // caller must require a captcha before evaluating credentials. A nil KV disables
 // lockout and returns (false, nil).
 func (s *Service) IsLocked(ctx context.Context, subject, identifier string) (bool, error) {
@@ -80,7 +80,7 @@ func (s *Service) IsLocked(ctx context.Context, subject, identifier string) (boo
 	}
 	v, err := s.kv.Get(ctx, s.lockKey(subject, identifier))
 	if err != nil {
-		return s.policy.RedisDegrade == authkit.RedisDegradeFailClosed, err
+		return s.policy.OnKVError == authkit.KVDegradeFailClosed, err
 	}
 	return len(v) > 0, nil
 }
@@ -105,7 +105,7 @@ func (s *Service) FailCount(ctx context.Context, subject, identifier string) (in
 }
 
 // RecordFailure increments the account counter atomically (IncrWithTTL) and locks
-// at MaxFails. KV errors are returned; callers apply Policy.RedisDegrade.
+// at MaxFails. KV errors are returned; callers apply Policy.OnKVError.
 // ip is accepted for API compatibility and no longer written (see LockoutPolicy.ByIP).
 func (s *Service) RecordFailure(ctx context.Context, subject, identifier, ip string) error {
 	_ = ip
@@ -147,7 +147,7 @@ func (a *Attempt) Release(ctx context.Context) error {
 // is compared, so a concurrent burst cannot guess more often than the policy
 // allows. (nil, nil) means the budget is spent. Each slot expires after
 // LockDuration; Clear frees them all. KV errors are returned; callers apply
-// Policy.RedisDegrade.
+// Policy.OnKVError.
 func (s *Service) ReserveAttempt(ctx context.Context, subject, identifier string) (*Attempt, error) {
 	if s.kv == nil {
 		return &Attempt{}, nil
@@ -182,7 +182,7 @@ func (s *Service) Clear(ctx context.Context, subject, identifier, ip string) err
 }
 
 // RequiresCaptcha reports whether captcha is required before the next attempt.
-// A KV error always returns (true, err) regardless of RedisDegrade.
+// A KV error always returns (true, err) regardless of OnKVError.
 func (s *Service) RequiresCaptcha(ctx context.Context, subject, identifier string) (bool, error) {
 	if s.captcha.Mode == authkit.CaptchaAlways {
 		return true, nil

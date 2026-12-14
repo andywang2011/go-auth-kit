@@ -1,4 +1,4 @@
-package websign_test
+package reqsign_test
 
 import (
 	"context"
@@ -7,8 +7,8 @@ import (
 	"time"
 
 	authkit "github.com/andywang2011/go-auth-kit"
+	"github.com/andywang2011/go-auth-kit/reqsign"
 	"github.com/andywang2011/go-auth-kit/store/memstore"
-	"github.com/andywang2011/go-auth-kit/websign"
 )
 
 type countingKV struct {
@@ -21,8 +21,8 @@ func (c *countingKV) SetNX(ctx context.Context, k string, v []byte, ttl time.Dur
 	return c.KV.SetNX(ctx, k, v, ttl)
 }
 
-func newOrderVerifier(kv authkit.KV, now time.Time) *websign.Verifier {
-	return websign.New(websign.Config{
+func newOrderVerifier(kv authkit.KV, now time.Time) *reqsign.Verifier {
+	return reqsign.New(reqsign.Config{
 		WindowSeconds: 300,
 		Secrets:       map[string][]string{"app1": {"sec"}},
 	}, kv, fixedClock{now}, nil)
@@ -35,20 +35,20 @@ func TestForgedSignatureDoesNotBurnNonce(t *testing.T) {
 
 	const nonce = "nonce-forged-0001"
 	forged := baseReq(now.Unix(), nonce, "00"+"deadbeef")
-	if err := v.Verify(context.Background(), forged); authkit.CodeOf(err) != authkit.CodeWebSignInvalid {
-		t.Fatalf("forged: err=%v, want CodeWebSignInvalid", err)
+	if err := v.Verify(context.Background(), forged); authkit.CodeOf(err) != authkit.CodeRequestSignInvalid {
+		t.Fatalf("forged: err=%v, want CodeRequestSignInvalid", err)
 	}
 	if n := kv.setNX.Load(); n != 0 {
 		t.Fatalf("forged signature reached the nonce store %d time(s), want 0", n)
 	}
 
 	good := baseReq(now.Unix(), nonce, "")
-	good.Sign = websign.SignV2("sec", good)
+	good.Sign = reqsign.SignV2("sec", good)
 	if err := v.Verify(context.Background(), good); err != nil {
 		t.Fatalf("genuine request with the same nonce rejected after a forged one: %v", err)
 	}
-	if err := v.Verify(context.Background(), good); authkit.CodeOf(err) != authkit.CodeWebSignReplay {
-		t.Fatalf("genuine replay: err=%v, want CodeWebSignReplay", err)
+	if err := v.Verify(context.Background(), good); authkit.CodeOf(err) != authkit.CodeRequestSignReplay {
+		t.Fatalf("genuine replay: err=%v, want CodeRequestSignReplay", err)
 	}
 }
 
@@ -58,7 +58,7 @@ func TestForgedSignatureNeverWritesNonceKey(t *testing.T) {
 	v := newOrderVerifier(kv, now)
 	for i := 0; i < 20; i++ {
 		req := baseReq(now.Unix(), "nonce-flood-"+string(rune('a'+i))+"-padpad", "bad")
-		if err := v.Verify(context.Background(), req); authkit.CodeOf(err) != authkit.CodeWebSignInvalid {
+		if err := v.Verify(context.Background(), req); authkit.CodeOf(err) != authkit.CodeRequestSignInvalid {
 			t.Fatalf("req %d: err=%v", i, err)
 		}
 	}

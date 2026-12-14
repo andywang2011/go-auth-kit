@@ -2,7 +2,6 @@ package federated_test
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -28,13 +27,6 @@ func (g gatedKV) Get(ctx context.Context, key string) ([]byte, error) {
 
 // plainKV hides GetDel.
 type plainKV struct{ authkit.KV }
-
-type brokenBinds struct{ err error }
-
-func (b brokenBinds) Put(context.Context, string, federated.BindTicket, time.Duration) error {
-	return b.err
-}
-func (b brokenBinds) Take(context.Context, string) (*federated.BindTicket, error) { return nil, b.err }
 
 func countWinners(n int, take func() bool) int {
 	var wg sync.WaitGroup
@@ -96,10 +88,17 @@ func TestTakeRequiresAtomicKV(t *testing.T) {
 	}
 }
 
-func TestBindConfirmReportsStoreError(t *testing.T) {
-	boom := errors.New("kv down")
-	svc := federated.New(authkit.FederatedPolicy{}, authkit.SubjectMember, nil, nil, brokenBinds{err: boom}, nil, nil)
-	if _, err := svc.BindConfirm(context.Background(), "t", 1); !errors.Is(err, boom) {
-		t.Errorf("err = %v, want the store error", err)
+func TestMalformedValuesNeverBecomeKeys(t *testing.T) {
+	ctx := context.Background()
+	kv := memstore.NewKV()
+	states := &federated.KVStateStore{KV: kv}
+	if err := states.Put(ctx, "short", federated.StatePayload{}, time.Minute); err == nil {
+		t.Fatal("short state accepted")
+	}
+	if err := states.Put(ctx, "has space in it 0123", federated.StatePayload{}, time.Minute); err == nil {
+		t.Fatal("state with spaces accepted")
+	}
+	if got, err := states.Take(ctx, "../../etc/passwd-0123456"); got != nil || err != nil {
+		t.Fatalf("malformed take: %v %v", got, err)
 	}
 }

@@ -2,50 +2,8 @@ package authkit
 
 import (
 	"context"
-	"fmt"
-	"log/slog"
 	"time"
 )
-
-// Account is a minimal subject record returned by AccountStore.
-type Account struct {
-	ID                 int64
-	Subject            string
-	Username           string
-	Email              string
-	Phone              string
-	PasswordHash       string
-	PasswordExpireTime *time.Time
-	Status             int // 1=active
-	Disabled           bool
-	Deleted            bool
-	HasPassword        bool
-	MFAEnabled         bool
-	Profile            map[string]any
-}
-
-// String never prints the password hash or contact details, so an Account in a
-// log line or error cannot leak them. GoString and LogValue follow it.
-func (a Account) String() string {
-	if a.ID == 0 && a.Subject == "" {
-		return "authkit.Account{}"
-	}
-	return fmt.Sprintf("authkit.Account{ID:%d Subject:%q Status:%d Disabled:%t Deleted:%t}", a.ID, a.Subject, a.Status, a.Disabled, a.Deleted)
-}
-
-// GoString implements fmt.GoStringer.
-func (a Account) GoString() string { return a.String() }
-
-// LogValue implements slog.LogValuer.
-func (a Account) LogValue() slog.Value { return slog.StringValue(a.String()) }
-
-// AccountStore is the only business coupling point for account tables.
-type AccountStore interface {
-	FindByIdentifier(ctx context.Context, subject, identifier string) (*Account, error)
-	FindByID(ctx context.Context, subject string, id int64) (*Account, error)
-	UpdatePassword(ctx context.Context, subject string, id int64, hash string, expireAt *time.Time) error
-	CreateFromProfile(ctx context.Context, subject string, profile map[string]any) (int64, error)
-}
 
 // Clock provides the current time (injectable for tests).
 type Clock interface {
@@ -105,7 +63,7 @@ type CaptchaVerifier interface {
 	Verify(ctx context.Context, captchaKey, answer string) (bool, error)
 }
 
-// KV is a narrow key-value port used by lockout, session, MFA tickets, websign.
+// KV is a narrow key-value port used by lockout, session, MFA tickets, reqsign.
 type KV interface {
 	Get(ctx context.Context, key string) ([]byte, error)
 	Set(ctx context.Context, key string, value []byte, ttl time.Duration) error

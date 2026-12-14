@@ -1,17 +1,10 @@
-// Package federated orchestrates third-party login (state/PKCE, bind, provision).
-// It depends on go-oidc/provider for IdP protocol details.
+// Package federated holds the one-time server-side state of third-party login
+// (OAuth 2.0 / OIDC / SSO): the state kept between the redirect and the
+// callback (StatePayload, KVStateStore), and the bind ticket used when a
+// federated login must be confirmed before an identity is linked
+// (BindTicket, KVBindTicketStore).
 //
-// # Two things the caller owns
-//
-// Email matching needs Profile.EmailVerified. An existing account is offered for
-// binding only when the provider says the email is verified; an unverified email
-// is not written to a new account. In go-oidc/provider: generic OIDC (including
-// Google and Microsoft) passes the email_verified claim through, Apple does too
-// but forces false for private relay addresses, GitHub takes it from the emails
-// API, Facebook is always false, and WeChat, WeCom, Weibo, X and the mini
-// programs return no email.
-//
-// TxRunner is optional (Service.WithTx). Without it, creating an account and
-// linking the identity are separate writes; pass one if your stores can share a
-// transaction.
+// Each value is taken at most once (atomic GetDel), and only well-formed
+// values ever become KV keys. Talking to identity providers is go-oidc's job;
+// deciding which account an identity belongs to is the application's.
 package federated

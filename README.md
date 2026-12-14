@@ -1,6 +1,6 @@
 # go-auth-kit
 
-Authentication domain kit: password policy, lockout, captcha, sessions, MFA, request signing, federated login orchestration, and JWT (`token`).
+Authentication domain kit: password policy, lockout, captcha, sessions, MFA, request signing (`reqsign`), one-time federated-login state, and JWT (`token`).
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/andywang2011/go-auth-kit.svg)](https://pkg.go.dev/github.com/andywang2011/go-auth-kit)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -72,13 +72,16 @@ Each capability is its own package and takes the matching section of one
 `authkit.Policy` (`AdminPolicy` / `MemberPolicy` are presets; call
 `Policy.Validate` once at startup). Storage is injected through ports:
 `authkit.KV` (`store/redisstore`, `store/memstore`), `refresh.Store` and the
-`mfa` stores (`store/gormstore`, `store/memstore`), `federated.IdentityStore`
-and `authkit.AccountStore` (yours). See `example_test.go` and the package docs. Federated login notes are in the `federated` package documentation.
+`mfa` stores (`store/gormstore`, `store/memstore`). Account tables, identity
+linking and identity-provider calls stay in the application (go-oidc covers the
+provider side). See `example_test.go` and the package docs.
 
 Modules:
 
 - Root module `github.com/andywang2011/go-auth-kit`: no GORM, gin or go-app-kit in its dependency graph.
 - `store/gormstore` (`github.com/andywang2011/go-auth-kit/store/gormstore`): the GORM implementation of the stores and the append-only `migrations/*.sql`. Import it only if you persist with GORM.
+- `store/redisstore` (`github.com/andywang2011/go-auth-kit/store/redisstore`): `authkit.KV` over go-redis/v9 (Redis >= 6.2).
+- `store/memstore` (root module): in-memory stores for tests and single-process tools.
 
 ## License
 

@@ -34,12 +34,12 @@ func TestErrorIs(t *testing.T) {
 	}
 }
 
-// T1-1-followup S-014: admins default to fail_closed when Redis fails; members stay on captcha_only.
-func TestRedisDegradeDefaults(t *testing.T) {
-	if got := authkit.AdminPolicy().Lockout.RedisDegrade; got != authkit.RedisDegradeFailClosed {
-		t.Fatalf("admin RedisDegrade=%q, want fail_closed", got)
+// T1-1-followup S-014: admins default to fail_closed when the KV store fails; members stay on captcha_only.
+func TestKVDegradeDefaults(t *testing.T) {
+	if got := authkit.AdminPolicy().Lockout.OnKVError; got != authkit.KVDegradeFailClosed {
+		t.Fatalf("admin OnKVError=%q, want fail_closed", got)
 	}
-	if got := authkit.MemberPolicy().Lockout.RedisDegrade; got != authkit.RedisDegradeCaptchaOnly {
-		t.Fatalf("member RedisDegrade=%q, want captcha_only", got)
+	if got := authkit.MemberPolicy().Lockout.OnKVError; got != authkit.KVDegradeCaptchaOnly {
+		t.Fatalf("member OnKVError=%q, want captcha_only", got)
 	}
 }

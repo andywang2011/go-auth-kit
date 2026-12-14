@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [".", "store/gormstore"]
+        module: [".", "store/gormstore", "store/redisstore"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -26,7 +26,7 @@ jobs:
           go-version-file: ${{ matrix.module }}/go.mod
       # Test the nested module against this checkout, not the published root tag.
       - name: Local workspace
-        run: go work init . ./store/gormstore
+        run: go work init . ./store/gormstore ./store/redisstore
       - name: Docs - no Han characters
         run: python3 scripts/check_no_han.py
       - name: Vet

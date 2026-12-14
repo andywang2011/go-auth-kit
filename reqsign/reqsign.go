@@ -1,4 +1,4 @@
-package websign
+package reqsign
 
 import (
 	"context"
@@ -44,8 +44,8 @@ func New(cfg Config, kv authkit.KV, clock authkit.Clock, log authkit.Logger) *Ve
 	if cfg.WindowSeconds <= 0 {
 		cfg.WindowSeconds = 300
 	}
-	if cfg.OnRedisError == "" {
-		cfg.OnRedisError = authkit.WebSignRedisDeny
+	if cfg.OnKVError == "" {
+		cfg.OnKVError = authkit.KVErrorDeny
 	}
 	if cfg.KeyPrefix == "" {
 		cfg.KeyPrefix = authkit.DefaultKeyPrefix
@@ -66,18 +66,18 @@ func (v *Verifier) Verify(ctx context.Context, req Request) error {
 	}
 	secrets := v.cfg.Secrets[req.AppKey]
 	if len(secrets) == 0 {
-		return authkit.NewError(authkit.CodeWebSignInvalid, "unknown app key")
+		return authkit.NewError(authkit.CodeRequestSignInvalid, "unknown app key")
 	}
 	ver := strings.TrimSpace(req.SignVer)
 	if ver == "" || ver == "1" {
 		if !v.cfg.AllowLegacy {
-			return authkit.NewError(authkit.CodeWebSignInvalid, "legacy sign disabled")
+			return authkit.NewError(authkit.CodeRequestSignInvalid, "legacy sign disabled")
 		}
-		v.log.Warn("websign legacy v1 used", "app_key", req.AppKey)
+		v.log.Warn("reqsign: legacy v1 signature used", "app_key", req.AppKey)
 		return v.verifyV1(req, secrets)
 	}
 	if ver != "2" {
-		return authkit.NewError(authkit.CodeWebSignInvalid, "unknown sign version")
+		return authkit.NewError(authkit.CodeRequestSignInvalid, "unknown sign version")
 	}
 	return v.verifyV2(ctx, req, secrets)
 }
@@ -98,13 +98,13 @@ func (v *Verifier) verifyV1(req Request, secrets []string) error {
 			return nil
 		}
 	}
-	return authkit.NewError(authkit.CodeWebSignInvalid, "v1 mismatch")
+	return authkit.NewError(authkit.CodeRequestSignInvalid, "v1 mismatch")
 }
 
 func (v *Verifier) verifyV2(ctx context.Context, req Request, secrets []string) error {
 	ts, err := strconv.ParseInt(strings.TrimSpace(req.Timestamp), 10, 64)
 	if err != nil {
-		return authkit.NewError(authkit.CodeWebSignInvalid, "bad timestamp")
+		return authkit.NewError(authkit.CodeRequestSignInvalid, "bad timestamp")
 	}
 	now := v.clock.Now().Unix()
 	delta := now - ts
@@ -112,11 +112,11 @@ func (v *Verifier) verifyV2(ctx context.Context, req Request, secrets []string) 
 		delta = -delta
 	}
 	if delta > int64(v.cfg.WindowSeconds) {
-		return authkit.NewError(authkit.CodeWebSignInvalid, "timestamp out of window")
+		return authkit.NewError(authkit.CodeRequestSignInvalid, "timestamp out of window")
 	}
 	nonce := strings.TrimSpace(req.Nonce)
 	if n := len(nonce); n < 16 || n > 64 {
-		return authkit.NewError(authkit.CodeWebSignInvalid, "bad nonce")
+		return authkit.NewError(authkit.CodeRequestSignInvalid, "bad nonce")
 	}
 	canon := CanonicalV2(req)
 	sig, err := hex.DecodeString(req.Sign)
@@ -138,7 +138,7 @@ func (v *Verifier) verifyV2(ctx context.Context, req Request, secrets []string) 
 		}
 	}
 	if !matched {
-		return authkit.NewError(authkit.CodeWebSignInvalid, "v2 mismatch")
+		return authkit.NewError(authkit.CodeRequestSignInvalid, "v2 mismatch")
 	}
 	// The nonce is claimed only after the signature verifies, so unauthenticated
 	// requests can neither write keys nor burn a nonce a genuine client will use.
@@ -147,23 +147,23 @@ func (v *Verifier) verifyV2(ctx context.Context, req Request, secrets []string) 
 
 func (v *Verifier) consumeNonce(ctx context.Context, appKey, nonce string) error {
 	if v.kv == nil {
-		if v.cfg.OnRedisError == authkit.WebSignRedisAllow {
+		if v.cfg.OnKVError == authkit.KVErrorAllow {
 			return nil
 		}
-		return authkit.NewError(authkit.CodeWebSignReplay, "nonce store missing")
+		return authkit.NewError(authkit.CodeRequestSignReplay, "nonce store missing")
 	}
-	key := fmt.Sprintf("%swebsign:nonce:%s:%s", v.cfg.KeyPrefix, appKey, nonce)
+	key := fmt.Sprintf("%sreqsign:nonce:%s:%s", v.cfg.KeyPrefix, appKey, nonce)
 	ttl := time.Duration(v.cfg.WindowSeconds*2) * time.Second
 	ok, err := v.kv.SetNX(ctx, key, []byte("1"), ttl)
 	if err != nil {
-		v.log.Warn("websign nonce redis error", "err", err)
-		if v.cfg.OnRedisError == authkit.WebSignRedisAllow {
+		v.log.Warn("reqsign: nonce store error", "err", err)
+		if v.cfg.OnKVError == authkit.KVErrorAllow {
 			return nil
 		}
-		return authkit.WrapError(authkit.CodeWebSignReplay, "nonce store error", err)
+		return authkit.WrapError(authkit.CodeRequestSignReplay, "nonce store error", err)
 	}
 	if !ok {
-		return authkit.NewError(authkit.CodeWebSignReplay, "nonce replay")
+		return authkit.NewError(authkit.CodeRequestSignReplay, "nonce replay")
 	}
 	return nil
 }

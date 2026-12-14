@@ -8,9 +8,10 @@ import (
 
 type txKey struct{}
 
-// TxRunner implements federated.TxRunner: it runs fn inside one GORM
-// transaction and hands fn a context carrying the transaction. Stores that must
-// take part (account + identity stores) obtain it with DBFromContext.
+// TxRunner runs fn inside one GORM transaction and hands fn a context carrying
+// the transaction. The gormstore stores, and any application store that calls
+// DBFromContext, then take part in it (for example a refresh rotation together
+// with an application write).
 type TxRunner struct {
 	db *gorm.DB
 }
