@@ -54,7 +54,10 @@ func (m *memAccounts) FindByIdentifier(_ context.Context, _, identifier string) 
 	return m.byIdent[identifier], nil
 }
 func (m *memAccounts) FindByID(_ context.Context, _ string, id int64) (*authkit.Account, error) {
-	return m.byID[id], nil
+	if a, ok := m.byID[id]; ok {
+		return a, nil
+	}
+	return &authkit.Account{ID: id}, nil // tests that seed identities only: an active account
 }
 func (m *memAccounts) UpdatePassword(_ context.Context, _ string, _ int64, _ string, _ *time.Time) error {
 	return nil
@@ -77,8 +80,8 @@ func newSvc(t *testing.T, prof *provider.Profile, accounts *memAccounts) *federa
 	p := authkit.MemberPolicy().Federated
 	reg := stubRegistry{p: stubProvider{name: "google", prof: prof}}
 	return federated.New(p, authkit.SubjectMember, reg,
-		&federated.KVStateStore{KV: kv, Prefix: "pro:web:"},
-		&federated.KVBindTicketStore{KV: kv, Prefix: "pro:web:"},
+		&federated.KVStateStore{KV: kv, Prefix: "authkit:member:"},
+		&federated.KVBindTicketStore{KV: kv, Prefix: "authkit:member:"},
 		federated.NewMemIdentity(),
 		accounts,
 	)
@@ -110,6 +113,7 @@ func TestFirstLoginAutoRegister(t *testing.T) {
 func TestEmailCollisionBindRequired(t *testing.T) {
 	accounts := newAccounts()
 	accounts.byIdent["a@x.com"] = &authkit.Account{ID: 99, Email: "a@x.com"}
+	accounts.byID[99] = accounts.byIdent["a@x.com"]
 	svc := newSvc(t, &provider.Profile{Provider: "google", Subject: "sub2", Email: "a@x.com", EmailVerified: true}, accounts)
 	ctx := context.Background()
 	_, state, err := svc.Authorize(ctx, "google", "login", 0, "https://app/cb")
@@ -224,5 +228,49 @@ func TestUnverifiedEmailDoesNotMatchExistingAccount(t *testing.T) {
 	}
 	if got := accounts.byID[res.SubjectID].Email; got != "" {
 		t.Fatalf("new account must not claim the unverified email, got %q", got)
+	}
+}
+
+func TestBindConfirmRejectsOtherAccountAndDisabled(t *testing.T) {
+	accounts := newAccounts()
+	accounts.byIdent["a@x.com"] = &authkit.Account{ID: 99, Email: "a@x.com"}
+	accounts.byID[99] = accounts.byIdent["a@x.com"]
+	accounts.byID[7] = &authkit.Account{ID: 7, Email: "other@x.com"}
+	svc := newSvc(t, &provider.Profile{Provider: "google", Subject: "sub3", Email: "a@x.com", EmailVerified: true}, accounts)
+	ctx := context.Background()
+	_, state, _ := svc.Authorize(ctx, "google", "login", 0, "https://app/cb")
+	res, err := svc.Callback(ctx, state, "code")
+	if err != nil || res.BindTicket == "" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := svc.BindConfirm(ctx, res.BindTicket, 7); authkit.CodeOf(err) != authkit.CodeFederatedBindRequired {
+		t.Fatalf("a ticket must not bind to an account with another email: %v", err)
+	}
+	// the failed attempt consumed the ticket; a fresh one for a disabled account
+	accounts.byID[99].Disabled = true
+	_, state, _ = svc.Authorize(ctx, "google", "login", 0, "https://app/cb")
+	res, _ = svc.Callback(ctx, state, "code")
+	if _, err := svc.BindConfirm(ctx, res.BindTicket, 99); authkit.CodeOf(err) != authkit.CodeUserDisabled {
+		t.Fatalf("disabled account: %v", err)
+	}
+}
+
+func TestAuthorizeValidatesIntentAndRedirect(t *testing.T) {
+	pol := authkit.MemberPolicy().Federated
+	pol.AllowedRedirectURIs = []string{"https://app/cb"}
+	reg := stubRegistry{p: stubProvider{name: "google", prof: &provider.Profile{Provider: "google", Subject: "s"}}}
+	svc := federated.New(pol, authkit.SubjectMember, reg, &federated.KVStateStore{KV: memstore.NewKV()}, nil, federated.NewMemIdentity(), newAccounts())
+	ctx := context.Background()
+	if _, _, err := svc.Authorize(ctx, "google", "bind", 0, "https://app/cb"); err == nil {
+		t.Fatal("bind without a subject must fail")
+	}
+	if _, _, err := svc.Authorize(ctx, "google", "nope", 1, "https://app/cb"); err == nil {
+		t.Fatal("unknown intent must fail")
+	}
+	if _, _, err := svc.Authorize(ctx, "google", "login", 0, "https://evil/cb"); err == nil {
+		t.Fatal("redirect outside the allowlist must fail")
+	}
+	if _, _, err := svc.Authorize(ctx, "google", "login", 0, "https://app/cb"); err != nil {
+		t.Fatal(err)
 	}
 }

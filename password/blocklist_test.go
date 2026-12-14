@@ -31,7 +31,9 @@ func TestCommonPasswords_BuiltIn(t *testing.T) {
 }
 
 func TestValidateNew_DefaultAllowsCommonWhenCheckBreachedOff(t *testing.T) {
-	svc := password.New(authkit.MemberPolicy().Password, nil)
+	pol := authkit.MemberPolicy().Password
+	pol.CheckBreached = false
+	svc := password.New(pol, nil)
 	if err := svc.ValidateNew("password123"); err != nil {
 		t.Fatalf("CheckBreached off must keep legacy behaviour: %v", err)
 	}

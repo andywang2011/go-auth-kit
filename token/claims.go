@@ -11,7 +11,9 @@ import (
 // (sub, iss, aud, exp, iat, nbf, jti). Custom claims may use any other key.
 type Claims map[string]any
 
-// GetString returns a string claim, or "" when missing or not a string.
+// GetString returns a string claim, or "" when missing or not a string. A
+// number or object is never converted: an identity claim such as "sub" or
+// "jti" must be a string, and 123 is not the same subject as "123".
 func (c Claims) GetString(key string) string {
 	if c == nil {
 		return ""
@@ -20,10 +22,7 @@ func (c Claims) GetString(key string) string {
 	if !ok || v == nil {
 		return ""
 	}
-	s, ok := v.(string)
-	if !ok {
-		return fmt.Sprint(v)
-	}
+	s, _ := v.(string)
 	return s
 }
 
@@ -63,8 +62,30 @@ func setRegisteredDefaults(c Claims, issuer, audience string, ttl time.Duration,
 	if _, ok := c["iat"]; !ok {
 		c["iat"] = now.Unix()
 	}
-	if _, ok := c["exp"]; !ok {
-		c["exp"] = now.Add(ttl).Unix()
+	// ttl bounds the lifetime: a caller-supplied exp may shorten it but never
+	// extend it, so a stray claim cannot mint a long-lived token.
+	maxExp := now.Add(ttl).Unix()
+	switch exp := c["exp"].(type) {
+	case nil:
+		c["exp"] = maxExp
+	case int64:
+		if exp > maxExp {
+			c["exp"] = maxExp
+		}
+	case float64:
+		if exp > float64(maxExp) {
+			c["exp"] = maxExp
+		}
+	case int:
+		if int64(exp) > maxExp {
+			c["exp"] = maxExp
+		}
+	case time.Time:
+		if exp.Unix() > maxExp {
+			c["exp"] = maxExp
+		}
+	default:
+		return fmt.Errorf("token: exp claim has unsupported type %T", exp)
 	}
 	if issuer != "" {
 		if _, ok := c["iss"]; !ok {

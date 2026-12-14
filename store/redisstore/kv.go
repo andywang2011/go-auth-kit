@@ -22,7 +22,7 @@ func NewKV(rdb redis.Cmdable) *KV {
 
 var incrWithTTL = redis.NewScript(`
 local n = redis.call("INCR", KEYS[1])
-if n == 1 then
+if n == 1 or redis.call("PTTL", KEYS[1]) == -1 then
   redis.call("PEXPIRE", KEYS[1], ARGV[1])
 end
 return n
@@ -60,6 +60,9 @@ func (k *KV) SetNX(ctx context.Context, key string, value []byte, ttl time.Durat
 
 // Del implements authkit.KV.
 func (k *KV) Del(ctx context.Context, keys ...string) error {
+	if len(keys) == 0 {
+		return nil // DEL with no key is a Redis error
+	}
 	return k.rdb.Del(ctx, keys...).Err()
 }
 
@@ -75,6 +78,9 @@ func (k *KV) IncrWithTTL(ctx context.Context, key string, ttl time.Duration) (in
 
 // Expire implements authkit.KV.
 func (k *KV) Expire(ctx context.Context, key string, ttl time.Duration) error {
+	if ttl <= 0 {
+		return nil // EXPIRE with a non-positive ttl would delete the key
+	}
 	return k.rdb.Expire(ctx, key, ttl).Err()
 }
 
@@ -85,6 +91,9 @@ func (k *KV) ZAdd(ctx context.Context, key string, score float64, member string)
 
 // ZRem implements authkit.KV.
 func (k *KV) ZRem(ctx context.Context, key string, members ...string) error {
+	if len(members) == 0 {
+		return nil
+	}
 	ifs := make([]interface{}, len(members))
 	for i, m := range members {
 		ifs[i] = m

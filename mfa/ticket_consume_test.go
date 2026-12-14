@@ -14,7 +14,7 @@ import (
 )
 
 func TestKVTicketConsumeLoserGetsExplicitError(t *testing.T) {
-	store := &mfa.KVTicketStore{KV: memstore.NewKV(), Prefix: "pro:admin:"}
+	store := &mfa.KVTicketStore{KV: memstore.NewKV(), Prefix: "authkit:admin:"}
 	ctx := context.Background()
 	ticket, err := store.Issue(ctx, "admin", 9, time.Minute)
 	if err != nil {
@@ -68,7 +68,7 @@ func TestVerifyTicketNilConsumeDoesNotAuthenticate(t *testing.T) {
 			p := authkit.MemberPolicy().MFA
 			p.TicketConsume = order
 			inner := &mfa.KVTicketStore{KV: kv}
-			svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), emptyConsumeStore{inner}, testCipher(t), mfa.StaticPolicy{}, kv, "pro:web:")
+			svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), emptyConsumeStore{inner}, testCipher(t), mfa.StaticPolicy{}, kv, "authkit:member:")
 			ctx := context.Background()
 			_, secret, err := svc.Setup(ctx, "member", 5, "u")
 			if err != nil {

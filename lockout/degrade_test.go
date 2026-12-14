@@ -44,7 +44,7 @@ func TestRecordFailureDoesNotWriteUnusedIPKey(t *testing.T) {
 	if err := svc.RecordFailure(ctx, "login", "bob", "1.1.1.1"); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := kv.Get(ctx, "pro:web:fail:login:bob:1.1.1.1"); len(v) != 0 {
+	if v, _ := kv.Get(ctx, "authkit:member:fail:login:bob:1.1.1.1"); len(v) != 0 {
 		t.Fatalf("account+IP counter written but never read: %q", v)
 	}
 	if n, _ := svc.FailCount(ctx, "login", "bob"); n != 1 {

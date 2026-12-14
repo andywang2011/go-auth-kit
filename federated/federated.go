@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,6 +83,18 @@ func pkceChallenge(verifier string) string {
 
 // Authorize starts a browser login/bind flow and returns the IdP AuthURL.
 func (s *Service) Authorize(ctx context.Context, providerName, intent string, subjectID int64, redirectURI string) (authURL, state string, err error) {
+	switch intent {
+	case "login":
+	case "bind":
+		if subjectID == 0 {
+			return "", "", authkit.NewError(authkit.CodeInvalidParam, "bind needs a subject")
+		}
+	default:
+		return "", "", authkit.NewError(authkit.CodeInvalidParam, "intent must be login or bind")
+	}
+	if len(s.policy.AllowedRedirectURIs) > 0 && !slices.Contains(s.policy.AllowedRedirectURIs, redirectURI) {
+		return "", "", authkit.NewError(authkit.CodeInvalidParam, "redirect_uri not allowed")
+	}
 	p, err := s.registry.Get(providerName)
 	if err != nil {
 		return "", "", authkit.WrapError(authkit.CodeNotFound, "provider", err)
@@ -159,9 +172,10 @@ func (s *Service) Native(ctx context.Context, providerName string, in provider.N
 	return s.resolveLogin(ctx, prof)
 }
 
-// AppleNotify handles Apple server-to-server notifications (best-effort stub).
-func (s *Service) AppleNotify(ctx context.Context, payload []byte) error {
-	// Applications may extend; library acknowledges payload presence.
+// AppleNotify only checks that a server-to-server notification has a body. It
+// does NOT verify the JWT or act on it: the application must verify and handle
+// the event itself before relying on this call.
+func (s *Service) AppleNotify(_ context.Context, payload []byte) error {
 	if len(payload) == 0 {
 		return authkit.NewError(authkit.CodeInvalidParam, "empty apple notify")
 	}
@@ -180,9 +194,26 @@ func (s *Service) BindConfirm(ctx context.Context, ticket string, subjectID int6
 	if bt == nil {
 		return nil, authkit.NewError(authkit.CodeFederatedBindRequired, "bind ticket invalid")
 	}
+	if bt.SubjectType != s.subject || subjectID == 0 || s.accounts == nil {
+		return nil, authkit.NewError(authkit.CodeFederatedBindRequired, "bind ticket invalid")
+	}
+	// The ticket exists because this email matched an account. Only that account
+	// may take the identity: whoever holds the ticket cannot name another one.
+	acc, err := s.accounts.FindByID(ctx, s.subject, subjectID)
+	if err != nil {
+		return nil, err
+	}
+	if acc == nil || acc.ID == 0 || !strings.EqualFold(strings.TrimSpace(acc.Email), strings.TrimSpace(bt.Email)) || bt.Email == "" {
+		return nil, authkit.NewError(authkit.CodeFederatedBindRequired, "bind ticket invalid")
+	}
+	if err := activeAccount(acc); err != nil {
+		return nil, err
+	}
 	var prof provider.Profile
 	if bt.ProfileJSON != "" {
-		_ = json.Unmarshal([]byte(bt.ProfileJSON), &prof)
+		if err := json.Unmarshal([]byte(bt.ProfileJSON), &prof); err != nil {
+			return nil, authkit.WrapError(authkit.CodeFederatedBindRequired, "bind ticket corrupt", err)
+		}
 	}
 	if prof.Provider == "" {
 		prof.Provider = bt.Provider
@@ -224,6 +255,35 @@ func (s *Service) Unbind(ctx context.Context, subjectID, identityID int64, hasPa
 	return nil
 }
 
+// activeAccount refuses a disabled or deleted account, so a linked identity
+// cannot sign in to one the operator has switched off.
+func activeAccount(acc *authkit.Account) error {
+	if acc.Deleted {
+		return authkit.NewError(authkit.CodeUserNotFound, "account deleted")
+	}
+	if acc.Disabled {
+		return authkit.NewError(authkit.CodeUserDisabled, "account disabled")
+	}
+	return nil
+}
+
+// signInAs checks the account behind a linked identity before returning it.
+func (s *Service) signInAs(ctx context.Context, subjectType string, subjectID int64, prof *provider.Profile) (*Result, error) {
+	if s.accounts != nil {
+		acc, err := s.accounts.FindByID(ctx, subjectType, subjectID)
+		if err != nil {
+			return nil, err
+		}
+		if acc == nil || acc.ID == 0 {
+			return nil, authkit.NewError(authkit.CodeUserNotFound, "account missing")
+		}
+		if err := activeAccount(acc); err != nil {
+			return nil, err
+		}
+	}
+	return &Result{SubjectType: subjectType, SubjectID: subjectID, Profile: prof}, nil
+}
+
 func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Result, error) {
 	if prof == nil || prof.Subject == "" {
 		return nil, authkit.NewError(authkit.CodeUnauthorized, "empty profile")
@@ -237,7 +297,7 @@ func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Re
 		return nil, err
 	}
 	if existing != nil {
-		return &Result{SubjectType: existing.SubjectType, SubjectID: existing.SubjectID, Profile: prof}, nil
+		return s.signInAs(ctx, existing.SubjectType, existing.SubjectID, prof)
 	}
 	if prof.LinkKey != "" {
 		existing, err := s.identities.GetByLinkKey(ctx, s.subject, family, prof.LinkKey)
@@ -245,10 +305,14 @@ func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Re
 			return nil, err
 		}
 		if existing != nil {
-			if _, err := s.linkIdentity(ctx, existing.SubjectType, existing.SubjectID, prof); err != nil {
+			res, err := s.signInAs(ctx, existing.SubjectType, existing.SubjectID, prof)
+			if err != nil {
 				return nil, err
 			}
-			return &Result{SubjectType: existing.SubjectType, SubjectID: existing.SubjectID, Profile: prof}, nil
+			if _, err := s.linkIdentity(ctx, existing.SubjectType, existing.SubjectID, prof); err != nil && !errors.Is(err, ErrIdentityExists) {
+				return nil, err
+			}
+			return res, nil
 		}
 	}
 	// Trust only emails the IdP has verified: an unverified email cannot match an existing account.
@@ -298,7 +362,7 @@ func (s *Service) resolveLogin(ctx context.Context, prof *provider.Profile) (*Re
 			if winner == nil {
 				return nil, err
 			}
-			return &Result{SubjectType: winner.SubjectType, SubjectID: winner.SubjectID, Profile: prof}, nil
+			return s.signInAs(ctx, winner.SubjectType, winner.SubjectID, prof)
 		}
 		if err != nil {
 			return nil, err

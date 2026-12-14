@@ -39,7 +39,7 @@ func New(kv authkit.KV, policy authkit.SessionPolicy, clock authkit.Clock, log a
 		log = authkit.NopLogger{}
 	}
 	if policy.KeyPrefix == "" {
-		policy.KeyPrefix = "pro:web:"
+		policy.KeyPrefix = authkit.DefaultKeyPrefix
 	}
 	if policy.AccessTTL <= 0 {
 		policy.AccessTTL = time.Hour
@@ -69,6 +69,9 @@ func randomToken(n int) (string, error) {
 
 // Save stores a session under sha256(token) and indexes it in a ZSET.
 func (s *Service) Save(ctx context.Context, rawToken string, data Data, ttl time.Duration) error {
+	if rawToken == "" || data.SubjectType == "" {
+		return authkit.NewError(authkit.CodeInvalidParam, "session needs a token and a subject type")
+	}
 	if ttl <= 0 {
 		ttl = s.policy.AccessTTL
 	}
@@ -116,6 +119,9 @@ func (s *Service) Issue(ctx context.Context, data Data) (rawToken string, err er
 
 // Get loads a session by raw access token.
 func (s *Service) Get(ctx context.Context, subjectType, rawToken string) (*Data, error) {
+	if rawToken == "" {
+		return nil, nil
+	}
 	th := HashToken(rawToken)
 	raw, err := s.kv.Get(ctx, tokenKey(s.policy.KeyPrefix, subjectType, th))
 	if err != nil {
@@ -144,6 +150,9 @@ func (s *Service) Get(ctx context.Context, subjectType, rawToken string) (*Data,
 // authenticate a request: an idle-expired session is returned as-is.
 // A missing token returns (nil, nil).
 func (s *Service) Peek(ctx context.Context, subjectType, rawToken string) (*Data, error) {
+	if rawToken == "" {
+		return nil, nil
+	}
 	raw, err := s.kv.Get(ctx, tokenKey(s.policy.KeyPrefix, subjectType, HashToken(rawToken)))
 	if err != nil {
 		return nil, err

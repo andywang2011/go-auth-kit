@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- Default KV key prefixes are neutral: `authkit:` (services), `authkit:admin:` / `authkit:member:` (presets) instead of `pro:admin:` / `pro:web:`. Existing sessions and counters under the old prefix are not seen; set `KeyPrefix` explicitly to keep them.
+- `session.RefreshCookie` defaults are `refresh_token` and `/` (were `admin_refresh` and `/api/admin/auth`).
+- `authkit.Account` loses `PasswordSalt` and `RolesEmpty` (unused demo leftovers).
+- `token.Claims.GetString` no longer converts numbers: `sub: 123` is not subject `"123"`.
+- `token.Config` rejects RS256 keys under 2048 bits and ES256 keys that are not P-256.
+- `mfa`: recovery codes are 80 bits (were 40) and ignore case and `-`; `Verify` only trusts an enabled enrolment (a secret from an abandoned `Setup` no longer opens a login); `Enable` counts against the attempt budget and needs a recovery store.
+- `federated.BindConfirm` only binds to the account whose email matches the ticket, and refuses disabled or deleted accounts. `Authorize` rejects an unknown intent and `bind` without a subject.
+- `federated` sign-in paths refuse a disabled, deleted or missing account when an `AccountStore` is set.
+- `refresh.Service.Refresh` rejects a token of another subject type when `newSession.SubjectType` is set.
+- `authkit.New` runs the new `Policy.Validate`: unknown mode strings and negative durations are errors. Presets now enable `CheckBreached`.
+
+### Security
+
+- `token.Config`, `websign.Config`, `authkit.Account` never print secrets, hashes or contact data (`String`, `GoString`, `LogValue`).
+- `token`: 8 KiB token cap, typed errors (`ErrExpired`, `ErrRevoked`, ...), `Sign` can no longer be handed an `exp` beyond its ttl, memory revocation store is bounded and never keeps a revocation forever.
+- `lockout`: identifiers are lower-cased and trimmed (case rotation no longer resets the budget); long ones are hashed.
+- `mfa`: TOTP compared in constant time; tickets and `federated` state/bind tickets are validated before they become KV keys.
+- `refresh`: the access session is minted before the old token is revoked (a failure no longer logs the user out); reuse-handling failures are logged; token length capped; nil session service is an error, not a panic.
+- `password`: `Service.DummyVerify` for unknown accounts; over-long candidates are not hashed.
+- `federated.FederatedPolicy.AllowedRedirectURIs`; `AppleNotify` documented as not verifying anything.
+- `redisstore`: counter keys that lost their TTL get one back; empty `Del`/`ZRem`/non-positive `Expire` are no-ops instead of Redis errors.
+- `memstore.KV` sweeps expired keys.
+
+### Added
+
+- `authkit.DefaultKeyPrefix`, `AdminKeyPrefix`, `MemberKeyPrefix`; `Policy.Validate`.
+- `gormstore`: every store joins the transaction in the context; `RefreshStore.DeleteExpired` and `EventStore.DeleteBefore` for retention.
+
 ## [0.5.1] - 2026-12-13
 
 ### Changed

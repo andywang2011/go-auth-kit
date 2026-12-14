@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"strconv"
@@ -48,7 +49,7 @@ func New(policy authkit.MFAPolicy, totpStore TotpStore, codes RecoveryStore, tic
 		policy.TicketConsume = authkit.TicketVerifyFirst
 	}
 	if keyPrefix == "" {
-		keyPrefix = "pro:web:"
+		keyPrefix = authkit.DefaultKeyPrefix
 	}
 	if prov == nil {
 		prov = StaticPolicy{EnforceAlways: policy.Enforce}
@@ -56,8 +57,13 @@ func New(policy authkit.MFAPolicy, totpStore TotpStore, codes RecoveryStore, tic
 	return &Service{policy: policy, totp: totpStore, codes: codes, tickets: tickets, cipher: cipher, prov: prov, kv: kv, prefix: keyPrefix}
 }
 
+// recoveryCodeBytes is the entropy of one recovery code (80 bits). The stored
+// hash is an unsalted SHA-256, so the code itself must be too large to
+// brute-force offline if the table leaks.
+const recoveryCodeBytes = 10
+
 func hashCode(code string) string {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(code)))
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.ReplaceAll(strings.TrimSpace(code), "-", ""))))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -115,13 +121,21 @@ func (s *Service) Enable(ctx context.Context, subjectType string, subjectID int6
 	if !s.policy.TOTPEnabled {
 		return nil, authkit.NewError(authkit.CodeForbidden, "totp disabled")
 	}
-	ok, err := s.verifyTOTP(ctx, subjectType, subjectID, code)
+	if s.codes == nil {
+		return nil, authkit.NewError(authkit.CodeInternal, "mfa: recovery store missing")
+	}
+	// Enabling is a code check like any other: count it against the same budget.
+	if err := s.claimAttempt(ctx, subjectType, subjectID); err != nil {
+		return nil, err
+	}
+	ok, err := s.verifyTOTP(ctx, subjectType, subjectID, code, false)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, authkit.NewError(authkit.CodeMFAInvalid, "invalid totp")
 	}
+	s.clearBrute(ctx, subjectType, subjectID)
 	row, err := s.totp.GetBySubject(ctx, subjectType, subjectID)
 	if err != nil || row == nil {
 		return nil, authkit.NewError(authkit.CodeNotFound, "mfa not setup")
@@ -140,7 +154,7 @@ func (s *Service) issueRecovery(ctx context.Context, subjectType string, subject
 	plain := make([]string, 0, s.policy.RecoveryCodeCount)
 	rows := make([]*RecoveryCode, 0, s.policy.RecoveryCodeCount)
 	for i := 0; i < s.policy.RecoveryCodeCount; i++ {
-		b := make([]byte, 5)
+		b := make([]byte, recoveryCodeBytes)
 		if _, err := rand.Read(b); err != nil {
 			return nil, err
 		}
@@ -158,10 +172,16 @@ func (s *Service) issueRecovery(ctx context.Context, subjectType string, subject
 	return plain, nil
 }
 
-func (s *Service) verifyTOTP(ctx context.Context, subjectType string, subjectID int64, code string) (bool, error) {
+// verifyTOTP checks code against the stored secret. A login-time check
+// (requireEnabled) only trusts a finished enrolment: a secret from an
+// abandoned Setup must not open a login.
+func (s *Service) verifyTOTP(ctx context.Context, subjectType string, subjectID int64, code string, requireEnabled bool) (bool, error) {
 	row, err := s.totp.GetBySubject(ctx, subjectType, subjectID)
 	if err != nil || row == nil || row.SecretEnc == "" {
 		return false, err
+	}
+	if requireEnabled && !row.Enabled {
+		return false, nil
 	}
 	plain, err := s.cipher.Decrypt(row.SecretEnc, secretAAD(subjectType, subjectID))
 	if err != nil {
@@ -175,7 +195,7 @@ func (s *Service) verifyTOTP(ctx context.Context, subjectType string, subjectID 
 		if err != nil {
 			return false, authkit.WrapError(authkit.CodeInternal, "totp generate", err)
 		}
-		if want != trimmed {
+		if subtle.ConstantTimeCompare([]byte(want), []byte(trimmed)) != 1 {
 			continue
 		}
 		if err := s.markTOTPUsed(ctx, subjectType, subjectID, stepTime.Unix()/30); err != nil {
@@ -194,7 +214,7 @@ func (s *Service) Verify(ctx context.Context, subjectType string, subjectID int6
 	if err := s.claimAttempt(ctx, subjectType, subjectID); err != nil {
 		return err
 	}
-	ok, err := s.verifyTOTP(ctx, subjectType, subjectID, code)
+	ok, err := s.verifyTOTP(ctx, subjectType, subjectID, code, true)
 	if err != nil {
 		return err
 	}

@@ -15,8 +15,8 @@ func New(deps Deps, policy Policy) (*Kit, error) {
 	if deps.KV == nil {
 		return nil, NewError(CodeInvalidParam, "Deps.KV is required")
 	}
-	if policy.Subject == "" {
-		return nil, NewError(CodeInvalidParam, "Policy.Subject is required")
+	if err := policy.Validate(); err != nil {
+		return nil, err
 	}
 	if policy.Password.MinLen <= 0 {
 		policy.Password.MinLen = 8

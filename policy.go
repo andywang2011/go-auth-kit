@@ -1,6 +1,19 @@
 package authkit
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
+
+// Key prefixes. Every KV key this module writes starts with one of them, so
+// two deployments (or the admin and member sides of one) can share a Redis
+// without colliding. Presets use the subject-specific ones; a service given an
+// empty prefix falls back to DefaultKeyPrefix.
+const (
+	DefaultKeyPrefix = "authkit:"
+	AdminKeyPrefix   = "authkit:admin:"
+	MemberKeyPrefix  = "authkit:member:"
+)
 
 // Subject kinds used by Policy presets and AccountStore.
 const (
@@ -112,7 +125,7 @@ type LockoutPolicy struct {
 	// captcha_only: IsLocked reports locked=false with the error; callers must
 	// require a captcha before evaluating credentials.
 	RedisDegrade RedisDegradeMode
-	// KeyPrefix is the Redis key prefix (e.g. "pro:admin:" or "pro:web:").
+	// KeyPrefix is the Redis key prefix (e.g. AdminKeyPrefix or MemberKeyPrefix).
 	KeyPrefix string
 }
 
@@ -175,6 +188,10 @@ type FederatedPolicy struct {
 	BlockLastMethodUnbind bool
 	StateTTL              time.Duration
 	KeyPrefix             string
+	// AllowedRedirectURIs, when non-empty, restricts the redirect_uri a flow may
+	// start with to these exact values (a redirect URI is an open-redirect and
+	// code-theft vector). Empty leaves the check to the identity provider.
+	AllowedRedirectURIs []string
 }
 
 // Policy drives all auth-kit behavior differences between admin and member.
@@ -196,6 +213,7 @@ func AdminPolicy() Policy {
 		Password: PasswordPolicy{
 			MinLen:                12,
 			MaxLen:                64,
+			CheckBreached:         true,
 			RejectEmptyHash:       true,
 			EnforcePasswordExpire: true,
 			UpgradeHashOnLogin:    true,
@@ -208,7 +226,7 @@ func AdminPolicy() Policy {
 			ByIP:         false,
 			Scopes:       []string{"login"},
 			RedisDegrade: RedisDegradeFailClosed,
-			KeyPrefix:    "pro:admin:",
+			KeyPrefix:    AdminKeyPrefix,
 		},
 		Captcha: CaptchaPolicy{
 			Mode:       CaptchaAlways,
@@ -226,7 +244,7 @@ func AdminPolicy() Policy {
 			IndexFailureMode:              IndexFail,
 			ReuseDetection:                true,
 			LogoutScope:                   LogoutAll,
-			KeyPrefix:                     "pro:admin:",
+			KeyPrefix:                     AdminKeyPrefix,
 			AllowBodyRefresh:              false,
 		},
 		MFA: MFAPolicy{
@@ -245,13 +263,13 @@ func AdminPolicy() Policy {
 			WindowSeconds: 300,
 			AllowLegacy:   false,
 			OnRedisError:  WebSignRedisDeny,
-			KeyPrefix:     "pro:admin:",
+			KeyPrefix:     AdminKeyPrefix,
 		},
 		Federated: FederatedPolicy{
 			Provision:             ProvisionPendingJIT,
 			BlockLastMethodUnbind: false,
 			StateTTL:              10 * time.Minute,
-			KeyPrefix:             "pro:admin:",
+			KeyPrefix:             AdminKeyPrefix,
 		},
 	}
 }
@@ -263,6 +281,7 @@ func MemberPolicy() Policy {
 		Password: PasswordPolicy{
 			MinLen:                8,
 			MaxLen:                64,
+			CheckBreached:         true,
 			RejectEmptyHash:       true,
 			EnforcePasswordExpire: false,
 			UpgradeHashOnLogin:    true,
@@ -274,7 +293,7 @@ func MemberPolicy() Policy {
 			ByIP:         true,
 			Scopes:       []string{"login", "pwd_reset"},
 			RedisDegrade: RedisDegradeCaptchaOnly,
-			KeyPrefix:    "pro:web:",
+			KeyPrefix:    MemberKeyPrefix,
 		},
 		Captcha: CaptchaPolicy{
 			Mode:       CaptchaThreshold,
@@ -292,7 +311,7 @@ func MemberPolicy() Policy {
 			IndexFailureMode:              IndexFail,
 			ReuseDetection:                true,
 			LogoutScope:                   LogoutFamily,
-			KeyPrefix:                     "pro:web:",
+			KeyPrefix:                     MemberKeyPrefix,
 			AllowBodyRefresh:              true,
 		},
 		MFA: MFAPolicy{
@@ -311,13 +330,75 @@ func MemberPolicy() Policy {
 			WindowSeconds: 300,
 			AllowLegacy:   false,
 			OnRedisError:  WebSignRedisDeny,
-			KeyPrefix:     "pro:web:",
+			KeyPrefix:     MemberKeyPrefix,
 		},
 		Federated: FederatedPolicy{
 			Provision:             ProvisionAutoRegister,
 			BlockLastMethodUnbind: true,
 			StateTTL:              10 * time.Minute,
-			KeyPrefix:             "pro:web:",
+			KeyPrefix:             MemberKeyPrefix,
 		},
 	}
+}
+
+// Validate reports a Policy that cannot work or whose mode strings are not
+// ones this module knows. An unknown mode would silently fall into a default
+// branch (for example a typo in RedisDegrade turning fail-closed into
+// fail-open), so New refuses it. Zero values are fine: services apply defaults.
+func (p Policy) Validate() error {
+	if p.Subject == "" {
+		return NewError(CodeInvalidParam, "Policy.Subject is required")
+	}
+	bad := func(field string, v any) error {
+		return NewError(CodeInvalidParam, fmt.Sprintf("Policy.%s: unknown value %v", field, v))
+	}
+	switch p.Lockout.RedisDegrade {
+	case "", RedisDegradeCaptchaOnly, RedisDegradeFailClosed:
+	default:
+		return bad("Lockout.RedisDegrade", p.Lockout.RedisDegrade)
+	}
+	switch p.Captcha.Mode {
+	case "", CaptchaAlways, CaptchaThreshold:
+	default:
+		return bad("Captcha.Mode", p.Captcha.Mode)
+	}
+	switch p.Session.IndexFailureMode {
+	case "", IndexFail, IndexBestEffort:
+	default:
+		return bad("Session.IndexFailureMode", p.Session.IndexFailureMode)
+	}
+	switch p.Session.LogoutScope {
+	case "", LogoutAll, LogoutFamily:
+	default:
+		return bad("Session.LogoutScope", p.Session.LogoutScope)
+	}
+	switch p.MFA.TicketConsume {
+	case "", TicketVerifyFirst, TicketConsumeFirst:
+	default:
+		return bad("MFA.TicketConsume", p.MFA.TicketConsume)
+	}
+	switch p.Federated.Provision {
+	case "", ProvisionPendingJIT, ProvisionAutoRegister, ProvisionIdentityOnly:
+	default:
+		return bad("Federated.Provision", p.Federated.Provision)
+	}
+	switch p.WebSign.OnRedisError {
+	case "", WebSignRedisDeny, WebSignRedisAllow:
+	default:
+		return bad("WebSign.OnRedisError", p.WebSign.OnRedisError)
+	}
+	for name, d := range map[string]time.Duration{
+		"Lockout.LockDuration": p.Lockout.LockDuration, "Session.AccessTTL": p.Session.AccessTTL,
+		"Session.RefreshTTL": p.Session.RefreshTTL, "Session.IdleTimeout": p.Session.IdleTimeout,
+		"MFA.TicketTTL": p.MFA.TicketTTL, "MFA.AttemptWindow": p.MFA.AttemptWindow,
+		"Federated.StateTTL": p.Federated.StateTTL,
+	} {
+		if d < 0 {
+			return NewError(CodeInvalidParam, fmt.Sprintf("Policy.%s must not be negative", name))
+		}
+	}
+	if p.Password.MinLen > 0 && p.Password.MaxLen > 0 && p.Password.MinLen > p.Password.MaxLen {
+		return NewError(CodeInvalidParam, "Policy.Password.MinLen exceeds MaxLen")
+	}
+	return nil
 }

@@ -48,7 +48,7 @@ func New(cfg Config, kv authkit.KV, clock authkit.Clock, log authkit.Logger) *Ve
 		cfg.OnRedisError = authkit.WebSignRedisDeny
 	}
 	if cfg.KeyPrefix == "" {
-		cfg.KeyPrefix = "pro:web:"
+		cfg.KeyPrefix = authkit.DefaultKeyPrefix
 	}
 	if clock == nil {
 		clock = authkit.SystemClock{}

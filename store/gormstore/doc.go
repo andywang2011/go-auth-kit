@@ -1,10 +1,11 @@
 // Package gormstore implements auth table stores with GORM.
-// Table and column names match existing demo-* migrations.
+// Table and column names are stable; new columns arrive through the embedded
+// migrations (migrations.FS). Every store joins the transaction a TxRunner put
+// in the context (DBFromContext).
 //
-// Sqlite unit tests cover the default fast path via AutoMigrate. The companion
-// MySQL contract tests in demo-app-api/test/mysqlcontract exercise the real
-// engine through goose migrations. Observed differences after a live MySQL 8
-// run (docker compose contract stack):
+// Sqlite unit tests cover the default fast path via AutoMigrate. Run the same
+// stores against MySQL with your own contract tests. Differences observed on a
+// live MySQL 8 run:
 //
 //   - Schema source: sqlite AutoMigrate vs MySQL goose (incl. family_id +
 //     idx_auth_refresh_token_family from migrations/auth/00005_...).

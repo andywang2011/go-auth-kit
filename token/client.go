@@ -15,6 +15,25 @@ import (
 	jwtlib "github.com/golang-jwt/jwt/v5"
 )
 
+// Sentinel errors Parse and Revoke wrap, so callers branch with errors.Is
+// instead of matching text.
+var (
+	ErrExpired       = errors.New("token: expired")
+	ErrMalformed     = errors.New("token: malformed")
+	ErrBadSignature  = errors.New("token: invalid signature")
+	ErrNotYetValid   = errors.New("token: not valid yet")
+	ErrBadIssuer     = errors.New("token: invalid issuer")
+	ErrBadAudience   = errors.New("token: invalid audience")
+	ErrRevoked       = errors.New("token: revoked")
+	ErrMissingJTI    = errors.New("token: missing jti")
+	ErrTokenTooLarge = errors.New("token: token too large")
+	ErrUnknownKID    = errors.New("token: unknown kid")
+)
+
+// MaxTokenBytes bounds a token Parse will look at (a JWT is a few hundred
+// bytes; megabytes of base64 are an attack on the parser, not a credential).
+const MaxTokenBytes = 8 << 10
+
 // ErrInvalidTTL is returned by Sign when ttl is not positive.
 var ErrInvalidTTL = errors.New("token: ttl must be positive")
 
@@ -150,6 +169,9 @@ func (c *client) Parse(ctx context.Context, tokenStr string) (Claims, error) {
 	if c.verifyKey == nil {
 		return nil, errors.New("token: verification key not configured")
 	}
+	if len(tokenStr) > MaxTokenBytes {
+		return nil, ErrTokenTooLarge
+	}
 	parsed, err := jwtlib.Parse(tokenStr, func(t *jwtlib.Token) (interface{}, error) {
 		switch c.alg {
 		case HS256:
@@ -182,14 +204,14 @@ func (c *client) Parse(ctx context.Context, tokenStr string) (Claims, error) {
 		jti := claims.ID()
 		if jti == "" {
 			// A token that cannot be revoked must not pass a revocation check.
-			return nil, errors.New("token: missing jti")
+			return nil, ErrMissingJTI
 		}
 		revoked, err := store.IsRevoked(ctx, jti)
 		if err != nil {
 			return nil, fmt.Errorf("token: revocation check: %w", err)
 		}
 		if revoked {
-			return nil, errors.New("token: revoked")
+			return nil, ErrRevoked
 		}
 	}
 	return claims, nil
@@ -210,7 +232,7 @@ func (c *client) keyFor(t *jwtlib.Token) (interface{}, error) {
 		}
 		return k.PublicKey, nil
 	}
-	return nil, errors.New("token: unknown kid")
+	return nil, ErrUnknownKID
 }
 
 func (c *client) Revoke(ctx context.Context, tokenStr string, ttl time.Duration) error {
@@ -227,7 +249,7 @@ func (c *client) Revoke(ctx context.Context, tokenStr string, ttl time.Duration)
 	}
 	jti := claims.ID()
 	if jti == "" {
-		return errors.New("token: missing jti")
+		return ErrMissingJTI
 	}
 	return c.cfg.RevocationStore.Revoke(ctx, jti, ttl)
 }
@@ -237,6 +259,9 @@ func (c *client) Revoke(ctx context.Context, tokenStr string, ttl time.Duration)
 func (c *client) parseIgnoreExpiry(ctx context.Context, tokenStr string) (Claims, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if len(tokenStr) > MaxTokenBytes {
+		return nil, ErrTokenTooLarge
 	}
 	opts := append([]jwtlib.ParserOption{}, c.parseOpts...)
 	opts = append(opts, jwtlib.WithoutClaimsValidation())
@@ -262,19 +287,19 @@ func (c *client) parseIgnoreExpiry(ctx context.Context, tokenStr string) (Claims
 func mapParseErr(err error) error {
 	switch {
 	case errors.Is(err, jwtlib.ErrTokenExpired):
-		return errors.New("token: expired")
+		return ErrExpired
 	case errors.Is(err, jwtlib.ErrTokenMalformed):
-		return errors.New("token: malformed")
+		return ErrMalformed
 	case errors.Is(err, jwtlib.ErrTokenSignatureInvalid):
-		return errors.New("token: invalid signature")
+		return ErrBadSignature
 	case errors.Is(err, jwtlib.ErrTokenNotValidYet):
-		return errors.New("token: not valid yet")
+		return ErrNotYetValid
 	case errors.Is(err, jwtlib.ErrTokenRequiredClaimMissing):
 		return fmt.Errorf("token: required claim missing: %w", err)
 	case errors.Is(err, jwtlib.ErrTokenInvalidIssuer):
-		return errors.New("token: invalid issuer")
+		return ErrBadIssuer
 	case errors.Is(err, jwtlib.ErrTokenInvalidAudience):
-		return errors.New("token: invalid audience")
+		return ErrBadAudience
 	default:
 		return fmt.Errorf("token: invalid: %w", err)
 	}

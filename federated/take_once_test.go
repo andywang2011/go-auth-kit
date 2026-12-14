@@ -65,18 +65,18 @@ func TestStateAndBindTicketTakenOnce(t *testing.T) {
 	}
 
 	states := &federated.KVStateStore{KV: newKV()}
-	if err := states.Put(ctx, "s", federated.StatePayload{Provider: "p"}, time.Minute); err != nil {
+	if err := states.Put(ctx, "state-token-000001", federated.StatePayload{Provider: "p"}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if got := countWinners(n, func() bool { v, _ := states.Take(ctx, "s"); return v != nil }); got != 1 {
+	if got := countWinners(n, func() bool { v, _ := states.Take(ctx, "state-token-000001"); return v != nil }); got != 1 {
 		t.Errorf("state taken %d times, want 1", got)
 	}
 
 	binds := &federated.KVBindTicketStore{KV: newKV()}
-	if err := binds.Put(ctx, "b", federated.BindTicket{Provider: "p"}, time.Minute); err != nil {
+	if err := binds.Put(ctx, "bind-ticket-000001", federated.BindTicket{Provider: "p"}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if got := countWinners(n, func() bool { v, _ := binds.Take(ctx, "b"); return v != nil }); got != 1 {
+	if got := countWinners(n, func() bool { v, _ := binds.Take(ctx, "bind-ticket-000001"); return v != nil }); got != 1 {
 		t.Errorf("bind ticket taken %d times, want 1", got)
 	}
 }
@@ -85,13 +85,13 @@ func TestTakeRequiresAtomicKV(t *testing.T) {
 	ctx := context.Background()
 	kv := plainKV{memstore.NewKV()}
 	states := &federated.KVStateStore{KV: kv}
-	_ = states.Put(ctx, "s", federated.StatePayload{}, time.Minute)
-	if v, err := states.Take(ctx, "s"); err == nil || v != nil {
+	_ = states.Put(ctx, "state-token-000001", federated.StatePayload{}, time.Minute)
+	if v, err := states.Take(ctx, "state-token-000001"); err == nil || v != nil {
 		t.Errorf("state: got %v, %v; want an error and no payload", v, err)
 	}
 	binds := &federated.KVBindTicketStore{KV: kv}
-	_ = binds.Put(ctx, "b", federated.BindTicket{}, time.Minute)
-	if v, err := binds.Take(ctx, "b"); err == nil || v != nil {
+	_ = binds.Put(ctx, "bind-ticket-000001", federated.BindTicket{}, time.Minute)
+	if v, err := binds.Take(ctx, "bind-ticket-000001"); err == nil || v != nil {
 		t.Errorf("bind: got %v, %v; want an error and no ticket", v, err)
 	}
 }

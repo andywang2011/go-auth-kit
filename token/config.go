@@ -3,9 +3,11 @@ package token
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rsa"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -58,6 +60,56 @@ type Config struct {
 	RevocationStore RevocationStore
 }
 
+// String masks the HMAC secrets; GoString and LogValue keep %#v and slog on the
+// same form, so logging a Config never prints key material.
+func (c Config) String() string {
+	mask := func(s string) string {
+		if s == "" {
+			return ""
+		}
+		return "***"
+	}
+	return fmt.Sprintf("token.Config{Algorithm:%q Secret:%q KeyID:%q VerifyKeys:%d Issuer:%q Audience:%q Leeway:%s IncludeJTI:%t Revocation:%t}",
+		c.Algorithm, mask(c.Secret), c.KeyID, len(c.VerifyKeys), c.Issuer, c.Audience, c.Leeway, c.IncludeJTI, c.RevocationStore != nil)
+}
+
+// GoString implements fmt.GoStringer.
+func (c Config) GoString() string { return c.String() }
+
+// LogValue implements slog.LogValuer.
+func (c Config) LogValue() slog.Value { return slog.StringValue(c.String()) }
+
+// String masks the secret.
+func (k VerifyKey) String() string { return fmt.Sprintf("token.VerifyKey{ID:%q}", k.ID) }
+
+// GoString implements fmt.GoStringer.
+func (k VerifyKey) GoString() string { return k.String() }
+
+// LogValue implements slog.LogValuer.
+func (k VerifyKey) LogValue() slog.Value { return slog.StringValue(k.String()) }
+
+// MinRSABits is the smallest RSA modulus accepted for RS256.
+const MinRSABits = 2048
+
+// checkKey rejects keys too weak or of the wrong curve for alg.
+func checkKey(alg Algorithm, key any) error {
+	switch k := key.(type) {
+	case *rsa.PrivateKey:
+		return checkKey(alg, &k.PublicKey)
+	case *rsa.PublicKey:
+		if k.N == nil || k.N.BitLen() < MinRSABits {
+			return fmt.Errorf("token: RSA key must be at least %d bits", MinRSABits)
+		}
+	case *ecdsa.PrivateKey:
+		return checkKey(alg, &k.PublicKey)
+	case *ecdsa.PublicKey:
+		if k.Curve != elliptic.P256() {
+			return errors.New("token: ES256 requires a P-256 key")
+		}
+	}
+	return nil
+}
+
 // VerifyKey is a verification-only key selected by its "kid".
 type VerifyKey struct {
 	// ID is the "kid" header value.
@@ -92,6 +144,11 @@ func (c Config) validateVerifyKeys(alg Algorithm) error {
 		}
 		if !ok {
 			return fmt.Errorf("token: verify key %q is not a valid %s key", k.ID, alg)
+		}
+		if alg != HS256 {
+			if err := checkKey(alg, k.PublicKey); err != nil {
+				return fmt.Errorf("verify key %q: %w", k.ID, err)
+			}
 		}
 	}
 	return nil
@@ -144,6 +201,13 @@ func (c Config) Validate() error {
 		}
 	default:
 		return fmt.Errorf("token: unsupported algorithm %q", alg)
+	}
+	for _, k := range []any{c.PrivateKey, c.PublicKey} {
+		if k != nil {
+			if err := checkKey(alg, k); err != nil {
+				return err
+			}
+		}
 	}
 	return c.validateVerifyKeys(alg)
 }

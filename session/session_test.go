@@ -65,7 +65,7 @@ func TestSaveUsesHashedKeyAndZSET(t *testing.T) {
 		t.Fatalf("get: %+v err=%v", got, err)
 	}
 	// raw token must not be a Redis key prefix match without hash
-	raw, _ := kv.Get(ctx, "pro:web:token:member:"+tok)
+	raw, _ := kv.Get(ctx, "authkit:member:token:member:"+tok)
 	if len(raw) != 0 {
 		t.Fatal("must not store under raw token")
 	}

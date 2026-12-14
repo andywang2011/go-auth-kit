@@ -15,7 +15,7 @@ import (
 func setupMember(t *testing.T, p authkit.MFAPolicy, kv authkit.KV) *mfa.Service {
 	t.Helper()
 	db := memstore.NewStore()
-	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), nil, testCipher(t), mfa.StaticPolicy{}, kv, "pro:web:")
+	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), nil, testCipher(t), mfa.StaticPolicy{}, kv, "authkit:member:")
 	if _, _, err := svc.Setup(context.Background(), "member", 7, "victim"); err != nil {
 		t.Fatal(err)
 	}

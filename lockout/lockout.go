@@ -2,8 +2,11 @@ package lockout
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	authkit "github.com/andywang2011/go-auth-kit"
@@ -29,7 +32,7 @@ func New(kv authkit.KV, lock authkit.LockoutPolicy, captcha authkit.CaptchaPolic
 		lock.RedisDegrade = authkit.RedisDegradeCaptchaOnly
 	}
 	if lock.KeyPrefix == "" {
-		lock.KeyPrefix = "pro:web:"
+		lock.KeyPrefix = authkit.DefaultKeyPrefix
 	}
 	after := captcha.AfterFails
 	if after <= 0 {
@@ -38,15 +41,30 @@ func New(kv authkit.KV, lock authkit.LockoutPolicy, captcha authkit.CaptchaPolic
 	return &Service{kv: kv, policy: lock, captcha: captcha, afterFails: after}
 }
 
+// normID folds an identifier to the form the account lookup is likely to use,
+// so "Alice" and "alice " share one counter and rotating case cannot dodge the
+// lock; an over-long value is hashed to keep keys bounded.
+func normID(identifier string) string {
+	id := strings.ToLower(strings.TrimSpace(identifier))
+	if len(id) > 128 {
+		sum := sha256.Sum256([]byte(id))
+		return "h:" + hex.EncodeToString(sum[:])
+	}
+	return id
+}
+
 func (s *Service) failKey(subject, identifier string) string {
+	identifier = normID(identifier)
 	return fmt.Sprintf("%sfail:%s:%s", s.policy.KeyPrefix, subject, identifier)
 }
 
 func (s *Service) lockKey(subject, identifier string) string {
+	identifier = normID(identifier)
 	return fmt.Sprintf("%slock:%s:%s", s.policy.KeyPrefix, subject, identifier)
 }
 
 func (s *Service) ipFailKey(subject, identifier, ip string) string {
+	identifier = normID(identifier)
 	return fmt.Sprintf("%sfail:%s:%s:%s", s.policy.KeyPrefix, subject, identifier, ip)
 }
 
@@ -106,6 +124,7 @@ func (s *Service) RecordFailure(ctx context.Context, subject, identifier, ip str
 }
 
 func (s *Service) attemptKey(subject, identifier string, slot int) string {
+	identifier = normID(identifier)
 	return fmt.Sprintf("%sattempt:%s:%s:%d", s.policy.KeyPrefix, subject, identifier, slot)
 }
 

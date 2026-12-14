@@ -61,7 +61,7 @@ func TestMemberThresholdAndLock(t *testing.T) {
 	if err != nil || !locked {
 		t.Fatalf("should lock after 5: locked=%v err=%v", locked, err)
 	}
-	if !kv.HasTTL("pro:web:fail:login:bob") {
+	if !kv.HasTTL("authkit:member:fail:login:bob") {
 		t.Fatal("fail key must have TTL")
 	}
 	if err := svc.Clear(ctx, "login", "bob", "1.1.1.1"); err != nil {
@@ -103,7 +103,7 @@ func TestConcurrentIncrNoLostCounts(t *testing.T) {
 	if err != nil || got != n {
 		t.Fatalf("want %d got %d err=%v", n, got, err)
 	}
-	if !kv.HasTTL("pro:web:fail:login:conc") {
+	if !kv.HasTTL("authkit:member:fail:login:conc") {
 		t.Fatal("counter must keep TTL after concurrent incr")
 	}
 }

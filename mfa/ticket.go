@@ -17,10 +17,25 @@ type KVTicketStore struct {
 	Prefix string
 }
 
+// validTicket accepts only what Issue produces (32 hex chars). Anything else is
+// not looked up, so a caller-supplied string never becomes an arbitrary KV key.
+func validTicket(t string) bool {
+	if len(t) != 32 {
+		return false
+	}
+	for i := 0; i < len(t); i++ {
+		c := t[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *KVTicketStore) key(ticket string) string {
 	p := s.Prefix
 	if p == "" {
-		p = "pro:web:"
+		p = authkit.DefaultKeyPrefix
 	}
 	return fmt.Sprintf("%smfa_ticket:%s", p, ticket)
 }
@@ -28,7 +43,7 @@ func (s *KVTicketStore) key(ticket string) string {
 func (s *KVTicketStore) usedKey(ticket string) string {
 	p := s.Prefix
 	if p == "" {
-		p = "pro:web:"
+		p = authkit.DefaultKeyPrefix
 	}
 	return fmt.Sprintf("%smfa_ticket_used:%s", p, ticket)
 }
@@ -49,6 +64,9 @@ func (s *KVTicketStore) Issue(ctx context.Context, subjectType string, subjectID
 
 // Get peeks at a ticket without consuming.
 func (s *KVTicketStore) Get(ctx context.Context, ticket string) (*TicketPayload, error) {
+	if !validTicket(ticket) {
+		return nil, nil
+	}
 	raw, err := s.KV.Get(ctx, s.key(ticket))
 	if err != nil || len(raw) == 0 {
 		return nil, err
@@ -65,6 +83,9 @@ func (s *KVTicketStore) Get(ctx context.Context, ticket string) (*TicketPayload,
 // every other caller, as well as callers with an unknown, expired or already
 // consumed ticket, gets ErrTicketGone. It never returns (nil, nil).
 func (s *KVTicketStore) Consume(ctx context.Context, ticket string) (*TicketPayload, error) {
+	if !validTicket(ticket) {
+		return nil, ErrTicketGone
+	}
 	p, err := s.Get(ctx, ticket)
 	if err != nil {
 		return nil, err

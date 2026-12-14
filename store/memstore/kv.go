@@ -15,6 +15,7 @@ type KV struct {
 	strings map[string]entry
 	zsets   map[string]map[string]float64
 	clock   func() time.Time
+	writes  uint64
 }
 
 type entry struct {
@@ -41,6 +42,29 @@ func (k *KV) SetClock(fn func() time.Time) {
 }
 
 func (k *KV) now() time.Time { return k.clock() }
+
+// sweepEvery is how many writes pass between full scans for expired entries.
+// Without it a key that is written once and never read again would stay in
+// memory forever.
+const sweepEvery = 1024
+
+func (k *KV) maybeSweepLocked() {
+	k.writes++
+	if k.writes%sweepEvery != 0 {
+		return
+	}
+	now := k.now()
+	for key, e := range k.strings {
+		if !e.exp.IsZero() && !e.exp.After(now) {
+			delete(k.strings, key)
+		}
+	}
+	for key, z := range k.zsets {
+		if len(z) == 0 {
+			delete(k.zsets, key)
+		}
+	}
+}
 
 func (k *KV) purgeLocked(key string) {
 	e, ok := k.strings[key]
@@ -83,6 +107,7 @@ func (k *KV) GetDel(_ context.Context, key string) ([]byte, error) {
 func (k *KV) Set(_ context.Context, key string, value []byte, ttl time.Duration) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.maybeSweepLocked()
 	v := make([]byte, len(value))
 	copy(v, value)
 	e := entry{val: v}
@@ -97,6 +122,7 @@ func (k *KV) Set(_ context.Context, key string, value []byte, ttl time.Duration)
 func (k *KV) SetNX(_ context.Context, key string, value []byte, ttl time.Duration) (bool, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.maybeSweepLocked()
 	k.purgeLocked(key)
 	if _, ok := k.strings[key]; ok {
 		return false, nil
@@ -126,6 +152,7 @@ func (k *KV) Del(_ context.Context, keys ...string) error {
 func (k *KV) IncrWithTTL(_ context.Context, key string, ttl time.Duration) (int64, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.maybeSweepLocked()
 	k.purgeLocked(key)
 	e, ok := k.strings[key]
 	var n int64

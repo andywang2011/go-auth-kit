@@ -2,6 +2,8 @@ package websign
 
 import (
 	"fmt"
+	"log/slog"
+	"sort"
 	"strings"
 
 	authkit "github.com/andywang2011/go-auth-kit"
@@ -19,7 +21,7 @@ type Config struct {
 	OnRedisError authkit.WebSignRedisErrorMode
 	// Secrets maps appKey → one or more secrets (current + previous for rotation).
 	Secrets map[string][]string
-	// KeyPrefix for nonce keys (default pro:web:).
+	// KeyPrefix for nonce keys (default authkit.DefaultKeyPrefix).
 	KeyPrefix string
 }
 
@@ -44,3 +46,21 @@ func ValidateConfig(env string, cfg Config) error {
 	}
 	return nil
 }
+
+// String lists app keys but never the secrets, so a Config in a log line or an
+// error cannot leak them; GoString and LogValue follow it.
+func (c Config) String() string {
+	keys := make([]string, 0, len(c.Secrets))
+	for k := range c.Secrets {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return fmt.Sprintf("websign.Config{Enabled:%t WindowSeconds:%d AllowLegacy:%t OnRedisError:%q AppKeys:%q KeyPrefix:%q}",
+		c.Enabled, c.WindowSeconds, c.AllowLegacy, c.OnRedisError, keys, c.KeyPrefix)
+}
+
+// GoString implements fmt.GoStringer.
+func (c Config) GoString() string { return c.String() }
+
+// LogValue implements slog.LogValuer.
+func (c Config) LogValue() slog.Value { return slog.StringValue(c.String()) }

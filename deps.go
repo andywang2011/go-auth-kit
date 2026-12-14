@@ -2,6 +2,8 @@ package authkit
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -13,16 +15,29 @@ type Account struct {
 	Email              string
 	Phone              string
 	PasswordHash       string
-	PasswordSalt       string // legacy salt for sha256(password+salt)
 	PasswordExpireTime *time.Time
 	Status             int // 1=active
 	Disabled           bool
 	Deleted            bool
 	HasPassword        bool
 	MFAEnabled         bool
-	RolesEmpty         bool // admin SSO role check
 	Profile            map[string]any
 }
+
+// String never prints the password hash or contact details, so an Account in a
+// log line or error cannot leak them. GoString and LogValue follow it.
+func (a Account) String() string {
+	if a.ID == 0 && a.Subject == "" {
+		return "authkit.Account{}"
+	}
+	return fmt.Sprintf("authkit.Account{ID:%d Subject:%q Status:%d Disabled:%t Deleted:%t}", a.ID, a.Subject, a.Status, a.Disabled, a.Deleted)
+}
+
+// GoString implements fmt.GoStringer.
+func (a Account) GoString() string { return a.String() }
+
+// LogValue implements slog.LogValuer.
+func (a Account) LogValue() slog.Value { return slog.StringValue(a.String()) }
 
 // AccountStore is the only business coupling point for account tables.
 type AccountStore interface {
@@ -57,7 +72,9 @@ type NopLogger struct{}
 func (NopLogger) Info(string, ...any) {}
 
 // Warn discards the line.
-func (NopLogger) Warn(string, ...any)  {}
+func (NopLogger) Warn(string, ...any) {}
+
+// Error discards the line.
 func (NopLogger) Error(string, ...any) {}
 
 // LoginEvent is an audit sink payload.

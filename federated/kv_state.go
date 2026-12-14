@@ -18,6 +18,22 @@ type getDeleter interface {
 	GetDel(ctx context.Context, key string) ([]byte, error)
 }
 
+// validOpaque accepts the URL-safe/hex strings this package issues (state,
+// ticket), bounded in length, so a caller-supplied value never becomes an
+// arbitrary KV key.
+func validOpaque(v string) bool {
+	if len(v) < 16 || len(v) > 128 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
 func takeOnce(ctx context.Context, kv authkit.KV, key string) ([]byte, error) {
 	g, ok := kv.(getDeleter)
 	if !ok {
@@ -35,7 +51,7 @@ type KVStateStore struct {
 func (s *KVStateStore) key(state string) string {
 	p := s.Prefix
 	if p == "" {
-		p = "pro:web:"
+		p = authkit.DefaultKeyPrefix
 	}
 	return fmt.Sprintf("%soauth:state:%s", p, state)
 }
@@ -51,6 +67,9 @@ func (s *KVStateStore) Put(ctx context.Context, state string, p StatePayload, tt
 
 // Take gets and deletes state (one-time).
 func (s *KVStateStore) Take(ctx context.Context, state string) (*StatePayload, error) {
+	if !validOpaque(state) {
+		return nil, nil
+	}
 	raw, err := takeOnce(ctx, s.KV, s.key(state))
 	if err != nil || len(raw) == 0 {
 		return nil, err
@@ -71,7 +90,7 @@ type KVBindTicketStore struct {
 func (s *KVBindTicketStore) key(ticket string) string {
 	p := s.Prefix
 	if p == "" {
-		p = "pro:web:"
+		p = authkit.DefaultKeyPrefix
 	}
 	return fmt.Sprintf("%sbind_ticket:%s", p, ticket)
 }
@@ -87,6 +106,9 @@ func (s *KVBindTicketStore) Put(ctx context.Context, ticket string, t BindTicket
 
 // Take consumes a bind ticket.
 func (s *KVBindTicketStore) Take(ctx context.Context, ticket string) (*BindTicket, error) {
+	if !validOpaque(ticket) {
+		return nil, nil
+	}
 	raw, err := takeOnce(ctx, s.KV, s.key(ticket))
 	if err != nil || len(raw) == 0 {
 		return nil, err

@@ -117,6 +117,9 @@ func (s *Service) Verify(ctx context.Context, pw, encoded string) (VerifyResult,
 	if s.policy.RejectEmptyHash && strings.TrimSpace(encoded) == "" {
 		return VerifyResult{}, authkit.NewError(authkit.CodeEmptyPasswordHash, "empty password hash")
 	}
+	if len(pw) > maxVerifyBytes {
+		return VerifyResult{}, nil // never a real password; skip the hash work
+	}
 	ok, needsUpgrade, err := pwhash.VerifyContext(ctx, pw, encoded)
 	if err != nil {
 		if errors.Is(err, pwhash.ErrBusy) {
@@ -128,6 +131,25 @@ func (s *Service) Verify(ctx context.Context, pw, encoded string) (VerifyResult,
 		return VerifyResult{}, authkit.WrapError(authkit.CodeInternal, "verify failed", err)
 	}
 	return VerifyResult{OK: ok, NeedsUpgrade: needsUpgrade}, nil
+}
+
+// maxVerifyBytes bounds the candidate password Verify will hash.
+const maxVerifyBytes = 1024
+
+// DummyVerify spends one password verification's worth of time. Call it when the
+// identifier matches no account (or the account has no hash), so the response
+// time does not reveal which usernames exist. The result is always discarded.
+func (s *Service) DummyVerify(ctx context.Context, pw string) error {
+	if len(pw) > maxVerifyBytes {
+		pw = pw[:maxVerifyBytes]
+	}
+	if err := pwhash.DummyVerify(ctx, pw); err != nil {
+		if errors.Is(err, pwhash.ErrBusy) {
+			return authkit.WrapError(authkit.CodeBusy, "password verify busy", err)
+		}
+		return authkit.WrapError(authkit.CodeInternal, "verify failed", err)
+	}
+	return nil
 }
 
 // CheckExpired returns CodePasswordExpired when EnforcePasswordExpire and expireAt is past.

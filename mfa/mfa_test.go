@@ -34,8 +34,8 @@ func TestSetupEnableVerifyTicket(t *testing.T) {
 	kv := memstore.NewKV()
 	db := memstore.NewStore()
 	p := authkit.AdminPolicy().MFA
-	tickets := &mfa.KVTicketStore{KV: kv, Prefix: "pro:admin:"}
-	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), tickets, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "pro:admin:")
+	tickets := &mfa.KVTicketStore{KV: kv, Prefix: "authkit:admin:"}
+	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), tickets, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "authkit:admin:")
 	ctx := context.Background()
 
 	url, secret, err := svc.Setup(ctx, "admin", 1, "alice")
@@ -115,12 +115,12 @@ func TestEnforceToggle(t *testing.T) {
 	kv := memstore.NewKV()
 	db := memstore.NewStore()
 	p := authkit.MemberPolicy().MFA
-	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv}, testCipher(t), mfa.StaticPolicy{EnforceAlways: false}, kv, "pro:web:")
+	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv}, testCipher(t), mfa.StaticPolicy{EnforceAlways: false}, kv, "authkit:member:")
 	need, err := svc.NeedsSetup(context.Background(), "member", 1)
 	if err != nil || need {
 		t.Fatalf("member default no enforce: %v %v", need, err)
 	}
-	svc2 := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv}, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "pro:web:")
+	svc2 := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv}, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "authkit:member:")
 	need, err = svc2.NeedsSetup(context.Background(), "member", 1)
 	if err != nil || !need {
 		t.Fatalf("enforce on: %v %v", need, err)
@@ -130,7 +130,7 @@ func TestEnforceToggle(t *testing.T) {
 func TestVerifyFailsClosedWithoutKV(t *testing.T) {
 	db := memstore.NewStore()
 	p := authkit.AdminPolicy().MFA
-	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), nil, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, nil, "pro:admin:")
+	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), nil, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, nil, "authkit:admin:")
 	ctx := context.Background()
 
 	_, secret, err := svc.Setup(ctx, "admin", 99, "nokv")
@@ -154,14 +154,23 @@ func TestVerifyRejectsSameStepTOTPReuse(t *testing.T) {
 	kv := memstore.NewKV()
 	db := memstore.NewStore()
 	p := authkit.AdminPolicy().MFA
-	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv, Prefix: "pro:admin:"}, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "pro:admin:")
+	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv, Prefix: "authkit:admin:"}, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "authkit:admin:")
 	ctx := context.Background()
 
 	_, secret, err := svc.Setup(ctx, "admin", 2, "bob")
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, err := totp.GenerateCode(secret, time.Now())
+	enableCode, err := totp.GenerateCode(secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Enable(ctx, "admin", 2, enableCode); err != nil {
+		t.Fatal(err)
+	}
+	// Verify only trusts an enabled enrolment; use the next step's code, which
+	// the +-1 step window accepts and Enable did not burn.
+	code, err := totp.GenerateCode(secret, time.Now().Add(30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,8 +187,8 @@ func TestVerifyTicketBurnsAfterMaxFailures(t *testing.T) {
 	db := memstore.NewStore()
 	p := authkit.AdminPolicy().MFA
 	p.TicketMaxFails = 3
-	tickets := &mfa.KVTicketStore{KV: kv, Prefix: "pro:admin:"}
-	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), tickets, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "pro:admin:")
+	tickets := &mfa.KVTicketStore{KV: kv, Prefix: "authkit:admin:"}
+	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), tickets, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "authkit:admin:")
 	ctx := context.Background()
 
 	_, secret, err := svc.Setup(ctx, "admin", 3, "carol")
@@ -214,7 +223,7 @@ func TestVerifyTicketBurnsAfterMaxFailures(t *testing.T) {
 
 func TestTicketConsumeIsAtomic(t *testing.T) {
 	kv := memstore.NewKV()
-	store := &mfa.KVTicketStore{KV: kv, Prefix: "pro:admin:"}
+	store := &mfa.KVTicketStore{KV: kv, Prefix: "authkit:admin:"}
 	ctx := context.Background()
 	ticket, err := store.Issue(ctx, "admin", 9, time.Minute)
 	if err != nil {

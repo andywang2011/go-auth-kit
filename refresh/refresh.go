@@ -13,6 +13,9 @@ import (
 	"github.com/andywang2011/go-auth-kit/session"
 )
 
+// maxRawRefreshBytes bounds a presented refresh token (ours are 128 hex chars).
+const maxRawRefreshBytes = 1024
+
 // SubjectChecker revalidates account status on refresh (optional).
 type SubjectChecker interface {
 	IsActive(ctx context.Context, subjectType string, subjectID int64) (bool, error)
@@ -110,6 +113,9 @@ func (s *Service) lockFamily(family string) func() {
 
 // Issue creates an access session and optional refresh token.
 func (s *Service) Issue(ctx context.Context, data session.Data, withRefresh bool, device, ip, ua string) (*TokenPair, error) {
+	if s.sessions == nil {
+		return nil, authkit.NewError(authkit.CodeInternal, "refresh: session service missing")
+	}
 	family := ""
 	if withRefresh && s.store != nil {
 		_, hash, err := newRaw(s.policy.RefreshTokenBytes)
@@ -156,8 +162,11 @@ func (s *Service) Issue(ctx context.Context, data session.Data, withRefresh bool
 
 // Refresh rotates a refresh token and issues a new access session.
 func (s *Service) Refresh(ctx context.Context, rawRefresh, device, ip, ua string, newSession session.Data) (*TokenPair, error) {
-	if s.store == nil {
+	if s.store == nil || s.sessions == nil {
 		return nil, authkit.NewError(authkit.CodeRefreshInvalid, "refresh store missing")
+	}
+	if rawRefresh == "" || len(rawRefresh) > maxRawRefreshBytes {
+		return nil, authkit.NewError(authkit.CodeRefreshInvalid, "malformed refresh token")
 	}
 	hash := hashToken(rawRefresh)
 	row, err := s.store.GetByHash(ctx, hash)
@@ -177,6 +186,12 @@ func (s *Service) Refresh(ctx context.Context, rawRefresh, device, ip, ua string
 		return nil, err
 	}
 	if row == nil || row.ID == 0 {
+		return nil, authkit.NewError(authkit.CodeRefreshInvalid, "unknown refresh")
+	}
+	// A token minted for one subject type (member) must not open a session of
+	// another (admin) when both share a table; the caller names the type it
+	// serves through newSession.SubjectType.
+	if newSession.SubjectType != "" && newSession.SubjectType != row.SubjectType {
 		return nil, authkit.NewError(authkit.CodeRefreshInvalid, "unknown refresh")
 	}
 	now := s.clock.Now()
@@ -207,6 +222,16 @@ func (s *Service) Refresh(ctx context.Context, rawRefresh, device, ip, ua string
 	if err != nil {
 		return nil, authkit.WrapError(authkit.CodeInternal, "generate refresh", err)
 	}
+	// Mint the access session first: once the old token is revoked the client
+	// has nothing to retry with, so a failure here must leave it usable.
+	newSession.SubjectType = row.SubjectType
+	newSession.SubjectID = row.SubjectID
+	newSession.FamilyID = family
+	access, err := s.sessions.Issue(ctx, newSession)
+	if err != nil {
+		return nil, err
+	}
+	dropAccess := func() { _ = s.sessions.Delete(ctx, row.SubjectType, access) }
 	newRow := &Token{
 		TokenHash:   newHash,
 		FamilyID:    family,
@@ -219,23 +244,19 @@ func (s *Service) Refresh(ctx context.Context, rawRefresh, device, ip, ua string
 	}
 	newID, err := s.store.Create(ctx, newRow)
 	if err != nil {
+		dropAccess()
 		return nil, err
 	}
 	affected, err := s.store.RevokeIfActive(ctx, row.ID, now, &newID)
 	if err != nil {
+		_, _ = s.store.RevokeIfActive(ctx, newID, now, nil)
+		dropAccess()
 		return nil, err
 	}
 	if affected != 1 {
 		_, _ = s.store.RevokeIfActive(ctx, newID, now, nil)
+		dropAccess()
 		return nil, s.handleReuse(ctx, row, ip, ua)
-	}
-
-	newSession.SubjectType = row.SubjectType
-	newSession.SubjectID = row.SubjectID
-	newSession.FamilyID = family
-	access, err := s.sessions.Issue(ctx, newSession)
-	if err != nil {
-		return nil, err
 	}
 	return &TokenPair{
 		AccessToken:  access,
@@ -247,9 +268,15 @@ func (s *Service) Refresh(ctx context.Context, rawRefresh, device, ip, ua string
 func (s *Service) handleReuse(ctx context.Context, row *Token, ip, ua string) error {
 	family := familyOf(row)
 	now := s.clock.Now()
-	_ = s.store.RevokeFamily(ctx, family, now)
+	// Reuse means the family is compromised: revoking it is the point of this
+	// path, so a failure is logged loudly instead of being dropped.
+	if err := s.store.RevokeFamily(ctx, family, now); err != nil {
+		s.log.Error("refresh reuse: revoking family failed", "family_id", family, "err", err)
+	}
 	if s.sessions != nil {
-		_ = s.sessions.RevokeAll(ctx, row.SubjectType, row.SubjectID)
+		if err := s.sessions.RevokeAll(ctx, row.SubjectType, row.SubjectID); err != nil {
+			s.log.Error("refresh reuse: revoking sessions failed", "subject_type", row.SubjectType, "subject_id", row.SubjectID, "err", err)
+		}
 	}
 	s.log.Warn("refresh token reuse detected",
 		"subject_type", row.SubjectType,

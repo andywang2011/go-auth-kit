@@ -15,13 +15,14 @@ type CookieAttrs struct {
 }
 
 // RefreshCookie builds HttpOnly refresh cookie attributes.
-// development may pass secure=false.
+// development may pass secure=false. An empty name becomes "refresh_token" and
+// an empty path "/"; pass the application's own values to narrow the cookie.
 func RefreshCookie(name, value, path string, maxAgeSec int, secure bool) CookieAttrs {
 	if name == "" {
-		name = "admin_refresh"
+		name = "refresh_token"
 	}
 	if path == "" {
-		path = "/api/admin/auth"
+		path = "/"
 	}
 	return CookieAttrs{
 		Name:     name,

@@ -2,6 +2,7 @@ package token
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -14,6 +15,16 @@ type RevocationStore interface {
 	// Revoke marks jti as revoked for at least ttl.
 	Revoke(ctx context.Context, jti string, ttl time.Duration) error
 }
+
+const (
+	maxMemoryRevocation  = 30 * 24 * time.Hour
+	maxMemoryRevocations = 1 << 20
+)
+
+// ErrRevocationStoreFull is returned by MemoryRevocationStore.Revoke when it
+// holds the maximum number of live revocations. Use a shared store (Redis) at
+// that scale.
+var ErrRevocationStoreFull = errors.New("token: memory revocation store is full")
 
 // MemoryRevocationStore is an in-memory RevocationStore for tests and single-process use.
 type MemoryRevocationStore struct {
@@ -55,12 +66,24 @@ func (s *MemoryRevocationStore) Revoke(ctx context.Context, jti string, ttl time
 	if jti == "" {
 		return nil
 	}
-	var exp time.Time
-	if ttl > 0 {
-		exp = time.Now().Add(ttl)
+	// A revocation must outlive the token it kills; a non-positive ttl means
+	// "as long as any token could be valid", capped so memory stays bounded.
+	if ttl <= 0 || ttl > maxMemoryRevocation {
+		ttl = maxMemoryRevocation
 	}
+	now := time.Now()
 	s.mu.Lock()
-	s.data[jti] = exp
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if len(s.data) >= maxMemoryRevocations {
+		for k, exp := range s.data { // drop expired entries before refusing
+			if now.After(exp) {
+				delete(s.data, k)
+			}
+		}
+		if len(s.data) >= maxMemoryRevocations {
+			return ErrRevocationStoreFull
+		}
+	}
+	s.data[jti] = now.Add(ttl)
 	return nil
 }
