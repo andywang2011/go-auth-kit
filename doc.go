@@ -3,8 +3,14 @@
 // federated-login orchestration.
 //
 // Design constraints:
-//   - Caller builds and passes Deps and Policy; no viper, no env reads, no
-//     package-level singletons.
+//   - There is no central object: each capability package (password, lockout,
+//     session, refresh, mfa, websign, federated, token) is constructed on its
+//     own from its section of a Policy and the ports it needs. Call
+//     Policy.Validate once at startup. No viper, no env reads, no singletons.
+//   - Ports: KV (lockout, session, MFA counters and tickets, websign nonces,
+//     federated state), AccountStore (federated), refresh.Store, mfa stores,
+//     federated.IdentityStore. store/memstore, store/redisstore and the
+//     store/gormstore module implement them; core packages never import a store.
 //   - Errors use stable string Code values; applications map Code → errcode.
 //   - Storage is behind narrow interfaces; gorm and go-redis appear only under
 //     store/gormstore and store/redisstore.

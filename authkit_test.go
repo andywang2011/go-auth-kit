@@ -5,15 +5,7 @@ import (
 	"testing"
 
 	authkit "github.com/andywang2011/go-auth-kit"
-	"github.com/andywang2011/go-auth-kit/store/memstore"
 )
-
-func TestNewRequiresKV(t *testing.T) {
-	_, err := authkit.New(authkit.Deps{}, authkit.AdminPolicy())
-	if authkit.CodeOf(err) != authkit.CodeInvalidParam {
-		t.Fatalf("want invalid_param, got %v", err)
-	}
-}
 
 func TestAdminAndMemberPresets(t *testing.T) {
 	a := authkit.AdminPolicy()
@@ -39,16 +31,6 @@ func TestErrorIs(t *testing.T) {
 	}
 	if authkit.CodeOf(err) != authkit.CodeBadPassword {
 		t.Fatal(authkit.CodeOf(err))
-	}
-}
-
-func TestNewOK(t *testing.T) {
-	kit, err := authkit.New(authkit.Deps{KV: memstore.NewKV()}, authkit.AdminPolicy())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if kit.Policy.Subject != authkit.SubjectAdmin {
-		t.Fatal(kit.Policy.Subject)
 	}
 }
 

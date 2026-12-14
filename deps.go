@@ -121,27 +121,3 @@ type KV interface {
 
 // ErrNotFound is returned by stores when a row is missing.
 var ErrNotFound = NewError(CodeNotFound, "not found")
-
-// Deps aggregates injectable dependencies for Kit.
-type Deps struct {
-	Accounts AccountStore
-	KV       KV
-	Clock    Clock
-	Logger   Logger
-	Events   EventSink
-	Captcha  CaptchaVerifier
-}
-
-// defaults fills nil optional deps.
-func (d Deps) withDefaults() Deps {
-	if d.Clock == nil {
-		d.Clock = SystemClock{}
-	}
-	if d.Logger == nil {
-		d.Logger = NopLogger{}
-	}
-	if d.Events == nil {
-		d.Events = NopEventSink{}
-	}
-	return d
-}

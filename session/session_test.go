@@ -253,3 +253,36 @@ func TestDeleteReturnsDelError(t *testing.T) {
 		t.Fatalf("index entry must be kept for retry, got %v", hashes)
 	}
 }
+
+// Touch must not keep a session alive past AbsoluteTimeout.
+func TestAbsoluteTimeoutCapsTouch(t *testing.T) {
+	kv := memstore.NewKV()
+	clock := &fixedClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	kv.SetClock(func() time.Time { return clock.t })
+	p := authkit.AdminPolicy().Session
+	p.IdleTimeout = 30 * time.Minute
+	p.AbsoluteTimeout = 2 * time.Hour
+	svc := session.New(kv, p, clock, nil)
+	ctx := context.Background()
+	tok, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ { // active every 20 minutes for 2h40m
+		clock.t = clock.t.Add(20 * time.Minute)
+		got, err := svc.Get(ctx, "admin", tok)
+		if clock.t.Sub(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) >= 2*time.Hour {
+			if got != nil {
+				t.Fatalf("session alive at %v past the absolute cap", clock.t)
+			}
+			return
+		}
+		if err != nil || got == nil {
+			t.Fatalf("step %d: %v %v", i, got, err)
+		}
+		if err := svc.Touch(ctx, "admin", tok, got); err != nil {
+			t.Fatalf("touch %d: %v", i, err)
+		}
+	}
+	t.Fatal("loop ended without passing the cap")
+}

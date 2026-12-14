@@ -28,7 +28,9 @@ type Service struct {
 	prefix  string
 }
 
-// New constructs an MFA Service.
+// New constructs an MFA Service. codes may be nil: recovery codes are then
+// switched off (Enable returns none, Verify accepts only TOTP).
+// RecoveryCodeCount <= 0 means 10 codes when codes is set.
 func New(policy authkit.MFAPolicy, totpStore TotpStore, codes RecoveryStore, tickets TicketStore, cipher Cipher, prov PolicyProvider, kv authkit.KV, keyPrefix string) *Service {
 	if policy.TicketTTL <= 0 {
 		policy.TicketTTL = 5 * time.Minute
@@ -121,9 +123,6 @@ func (s *Service) Enable(ctx context.Context, subjectType string, subjectID int6
 	if !s.policy.TOTPEnabled {
 		return nil, authkit.NewError(authkit.CodeForbidden, "totp disabled")
 	}
-	if s.codes == nil {
-		return nil, authkit.NewError(authkit.CodeInternal, "mfa: recovery store missing")
-	}
 	// Enabling is a code check like any other: count it against the same budget.
 	if err := s.claimAttempt(ctx, subjectType, subjectID); err != nil {
 		return nil, err
@@ -144,10 +143,60 @@ func (s *Service) Enable(ctx context.Context, subjectType string, subjectID int6
 	if _, err := s.totp.Upsert(ctx, row); err != nil {
 		return nil, err
 	}
-	if s.policy.InvalidateRecoveryOnEnable && s.codes != nil {
-		_ = s.codes.InvalidateBySubject(ctx, subjectType, subjectID)
+	if s.codes == nil {
+		return nil, nil // recovery codes are switched off
+	}
+	if s.policy.InvalidateRecoveryOnEnable {
+		// Fail closed: old codes left valid next to new ones would defeat the reset.
+		if err := s.codes.InvalidateBySubject(ctx, subjectType, subjectID); err != nil {
+			return nil, err
+		}
 	}
 	return s.issueRecovery(ctx, subjectType, subjectID)
+}
+
+// RegenerateRecovery invalidates every unused recovery code of an enrolled
+// subject and returns a fresh batch. The caller must have re-authenticated the
+// subject first (a fresh Verify or the password): this call checks nothing.
+// With no RecoveryStore it returns CodeForbidden.
+func (s *Service) RegenerateRecovery(ctx context.Context, subjectType string, subjectID int64) ([]string, error) {
+	if s.codes == nil {
+		return nil, authkit.NewError(authkit.CodeForbidden, "recovery codes disabled")
+	}
+	row, err := s.totp.GetBySubject(ctx, subjectType, subjectID)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil || !row.Enabled {
+		return nil, authkit.NewError(authkit.CodeMFASetupRequired, "mfa not enabled")
+	}
+	if err := s.codes.InvalidateBySubject(ctx, subjectType, subjectID); err != nil {
+		return nil, err
+	}
+	return s.issueRecovery(ctx, subjectType, subjectID)
+}
+
+// Disable removes a subject's second factor: the TOTP secret is wiped (not just
+// flagged off) and every unused recovery code is invalidated. The caller must
+// have re-authenticated the subject first, and should end the subject's
+// sessions afterwards. A subject with no enrolment returns CodeNotFound.
+func (s *Service) Disable(ctx context.Context, subjectType string, subjectID int64) error {
+	row, err := s.totp.GetBySubject(ctx, subjectType, subjectID)
+	if err != nil {
+		return err
+	}
+	if row == nil {
+		return authkit.NewError(authkit.CodeNotFound, "mfa not setup")
+	}
+	row.Enabled = false
+	row.SecretEnc = ""
+	if _, err := s.totp.Upsert(ctx, row); err != nil {
+		return err
+	}
+	if s.codes != nil {
+		return s.codes.InvalidateBySubject(ctx, subjectType, subjectID)
+	}
+	return nil
 }
 
 func (s *Service) issueRecovery(ctx context.Context, subjectType string, subjectID int64) ([]string, error) {

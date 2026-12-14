@@ -21,7 +21,7 @@ func TestDisabledTOTPBlocksNewBindingOnly(t *testing.T) {
 	build := func(enabled bool) *mfa.Service {
 		p := authkit.MemberPolicy().MFA
 		p.TOTPEnabled = enabled
-		return mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv}, cipher, mfa.StaticPolicy{}, kv, "authkit:member:")
+		return mfa.New(p, db.MFA(), db.MFA(), &mfa.KVTicketStore{KV: kv}, cipher, mfa.StaticPolicy{}, kv, "authkit:member:")
 	}
 	on, off := build(true), build(false)
 

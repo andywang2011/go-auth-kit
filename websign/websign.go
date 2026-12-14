@@ -61,7 +61,7 @@ func New(cfg Config, kv authkit.KV, clock authkit.Clock, log authkit.Logger) *Ve
 
 // Verify validates a signed request.
 func (v *Verifier) Verify(ctx context.Context, req Request) error {
-	if !v.cfg.Enabled {
+	if v.cfg.Disabled {
 		return nil
 	}
 	secrets := v.cfg.Secrets[req.AppKey]

@@ -2,74 +2,50 @@ package memstore
 
 import (
 	"context"
+	"errors"
+	"strconv"
 	"sync"
 	"time"
+
+	"github.com/andywang2011/go-auth-kit/mfa"
+	"github.com/andywang2011/go-auth-kit/refresh"
 )
 
-// RefreshRow, TOTPRow and RecoveryRow are the in-memory records. Their fields
-// match refresh.Token, mfa.TOTP and mfa.RecoveryCode exactly, so the adapters
-// refresh.NewMemStore, mfa.NewMemTotp and mfa.NewMemRecovery convert between
-// them without copying (memstore cannot import those packages: they import it).
-type (
-	// RefreshRow mirrors refresh.Token.
-	RefreshRow struct {
-		ID          int64
-		TokenHash   string
-		FamilyID    string
-		SubjectType string
-		SubjectID   int64
-		Device      string
-		IP          string
-		UserAgent   string
-		ExpiresAt   time.Time
-		RevokedAt   *time.Time
-		ReplacedBy  *int64
-		CreateTime  time.Time
-	}
-	// TOTPRow mirrors mfa.TOTP.
-	TOTPRow struct {
-		ID          int64
-		SubjectType string
-		SubjectID   int64
-		SecretEnc   string
-		Enabled     bool
-		CreateTime  time.Time
-		UpdateTime  time.Time
-	}
-	// RecoveryRow mirrors mfa.RecoveryCode.
-	RecoveryRow struct {
-		ID          int64
-		SubjectType string
-		SubjectID   int64
-		CodeHash    string
-		UsedAt      *time.Time
-		CreateTime  time.Time
-	}
-)
+// ErrDuplicate is returned by RefreshStore.Create for a token hash that is
+// already stored, as a unique index would.
+var ErrDuplicate = errors.New("memstore: duplicate key")
 
 // Store is an in-memory table store for refresh tokens, TOTP enrolments and
-// recovery codes, for unit tests.
+// recovery codes, for unit tests and single-process use. Use the views it
+// hands out: Refresh implements refresh.Store, MFA implements mfa.TotpStore
+// and mfa.RecoveryStore. Both views share the store's tables.
 type Store struct {
 	mu            sync.Mutex
 	nextID        int64
-	refresh       map[int64]*RefreshRow
+	refresh       map[int64]*refresh.Token
 	refreshByHash map[string]int64
-	mfa           map[int64]*TOTPRow
-	mfaBySubject  map[string]int64
-	recovery      map[int64]*RecoveryRow
+	totp          map[int64]*mfa.TOTP
+	totpBySubject map[string]int64
+	recovery      map[int64]*mfa.RecoveryCode
 }
 
 // NewStore returns an empty memory store.
 func NewStore() *Store {
 	return &Store{
 		nextID:        1,
-		refresh:       make(map[int64]*RefreshRow),
+		refresh:       make(map[int64]*refresh.Token),
 		refreshByHash: make(map[string]int64),
-		mfa:           make(map[int64]*TOTPRow),
-		mfaBySubject:  make(map[string]int64),
-		recovery:      make(map[int64]*RecoveryRow),
+		totp:          make(map[int64]*mfa.TOTP),
+		totpBySubject: make(map[string]int64),
+		recovery:      make(map[int64]*mfa.RecoveryCode),
 	}
 }
+
+// Refresh returns the refresh.Store view of s.
+func (s *Store) Refresh() *RefreshStore { return &RefreshStore{s: s} }
+
+// MFA returns the mfa.TotpStore / mfa.RecoveryStore view of s.
+func (s *Store) MFA() *MFAStore { return &MFAStore{s: s} }
 
 func (s *Store) alloc() int64 {
 	id := s.nextID
@@ -78,36 +54,22 @@ func (s *Store) alloc() int64 {
 }
 
 func subjectKey(st string, id int64) string {
-	return st + ":" + itoa(id)
+	return st + ":" + strconv.FormatInt(id, 10)
 }
 
-func itoa(id int64) string {
-	const digits = "0123456789"
-	if id == 0 {
-		return "0"
-	}
-	neg := id < 0
-	if neg {
-		id = -id
-	}
-	var b [20]byte
-	i := len(b)
-	for id > 0 {
-		i--
-		b[i] = digits[id%10]
-		id /= 10
-	}
-	if neg {
-		i--
-		b[i] = '-'
-	}
-	return string(b[i:])
-}
+// RefreshStore implements refresh.Store over a Store.
+type RefreshStore struct{ s *Store }
 
-// CreateRefresh inserts a refresh token row.
-func (s *Store) CreateRefresh(_ context.Context, row *RefreshRow) (int64, error) {
+var _ refresh.Store = (*RefreshStore)(nil)
+
+// Create implements refresh.Store.
+func (r *RefreshStore) Create(_ context.Context, row *refresh.Token) (int64, error) {
+	s := r.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, dup := s.refreshByHash[row.TokenHash]; dup {
+		return 0, ErrDuplicate // token_hash is unique in every real store
+	}
 	id := s.alloc()
 	cp := *row
 	cp.ID = id
@@ -119,8 +81,9 @@ func (s *Store) CreateRefresh(_ context.Context, row *RefreshRow) (int64, error)
 	return id, nil
 }
 
-// GetRefreshByHash returns a refresh row by hash including revoked rows.
-func (s *Store) GetRefreshByHash(_ context.Context, hash string) (*RefreshRow, error) {
+// GetByHash implements refresh.Store; revoked rows are returned too.
+func (r *RefreshStore) GetByHash(_ context.Context, hash string) (*refresh.Token, error) {
+	s := r.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id, ok := s.refreshByHash[hash]
@@ -131,9 +94,9 @@ func (s *Store) GetRefreshByHash(_ context.Context, hash string) (*RefreshRow, e
 	return &cp, nil
 }
 
-// UpdateRefreshConditionally revokes a row when revoked_at IS NULL.
-// Returns rows affected (0 or 1).
-func (s *Store) UpdateRefreshConditionally(_ context.Context, id int64, revokedAt time.Time, replacedBy *int64) (int64, error) {
+// RevokeIfActive implements refresh.Store.
+func (r *RefreshStore) RevokeIfActive(_ context.Context, id int64, revokedAt time.Time, replacedBy *int64) (int64, error) {
+	s := r.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	row, ok := s.refresh[id]
@@ -146,14 +109,16 @@ func (s *Store) UpdateRefreshConditionally(_ context.Context, id int64, revokedA
 	return 1, nil
 }
 
-// RevokeRefreshFamily marks all tokens in a family revoked.
-func (s *Store) RevokeRefreshFamily(_ context.Context, familyID string, at time.Time) error {
+// RevokeFamily implements refresh.Store. A row without a family id belongs to
+// the family named by its own id (rows written before family ids existed).
+func (r *RefreshStore) RevokeFamily(_ context.Context, familyID string, at time.Time) error {
+	s := r.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, row := range s.refresh {
 		fid := row.FamilyID
 		if fid == "" {
-			fid = itoa(row.ID)
+			fid = strconv.FormatInt(row.ID, 10)
 		}
 		if fid != familyID || row.RevokedAt != nil {
 			continue
@@ -164,8 +129,9 @@ func (s *Store) RevokeRefreshFamily(_ context.Context, familyID string, at time.
 	return nil
 }
 
-// RevokeAllRefreshForSubject revokes all refresh tokens for a subject.
-func (s *Store) RevokeAllRefreshForSubject(_ context.Context, subjectType string, subjectID int64, at time.Time) error {
+// RevokeAllForSubject implements refresh.Store.
+func (r *RefreshStore) RevokeAllForSubject(_ context.Context, subjectType string, subjectID int64, at time.Time) error {
+	s := r.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, row := range s.refresh {
@@ -178,71 +144,69 @@ func (s *Store) RevokeAllRefreshForSubject(_ context.Context, subjectType string
 	return nil
 }
 
-// UpsertMFATOTP creates or updates MFA TOTP for a subject.
-func (s *Store) UpsertMFATOTP(_ context.Context, row *TOTPRow) (int64, error) {
+// MFAStore implements mfa.TotpStore and mfa.RecoveryStore over a Store.
+type MFAStore struct{ s *Store }
+
+var (
+	_ mfa.TotpStore     = (*MFAStore)(nil)
+	_ mfa.RecoveryStore = (*MFAStore)(nil)
+)
+
+// GetBySubject implements mfa.TotpStore.
+func (m *MFAStore) GetBySubject(_ context.Context, subjectType string, subjectID int64) (*mfa.TOTP, error) {
+	s := m.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	id, ok := s.totpBySubject[subjectKey(subjectType, subjectID)]
+	if !ok {
+		return nil, nil
+	}
+	cp := *s.totp[id]
+	return &cp, nil
+}
+
+// Upsert implements mfa.TotpStore: one row per subject.
+func (m *MFAStore) Upsert(_ context.Context, row *mfa.TOTP) (int64, error) {
+	s := m.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
 	key := subjectKey(row.SubjectType, row.SubjectID)
-	if id, ok := s.mfaBySubject[key]; ok {
-		cur := s.mfa[id]
+	if id, ok := s.totpBySubject[key]; ok {
+		cur := s.totp[id]
 		cur.SecretEnc = row.SecretEnc
 		cur.Enabled = row.Enabled
-		cur.UpdateTime = time.Now()
+		cur.UpdateTime = now
 		return id, nil
 	}
 	id := s.alloc()
 	cp := *row
 	cp.ID = id
-	now := time.Now()
 	cp.CreateTime = now
 	cp.UpdateTime = now
-	s.mfa[id] = &cp
-	s.mfaBySubject[key] = id
+	s.totp[id] = &cp
+	s.totpBySubject[key] = id
 	return id, nil
 }
 
-// GetMFATOTP returns MFA TOTP for a subject.
-func (s *Store) GetMFATOTP(_ context.Context, subjectType string, subjectID int64) (*TOTPRow, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	id, ok := s.mfaBySubject[subjectKey(subjectType, subjectID)]
-	if !ok {
-		return nil, nil
-	}
-	cp := *s.mfa[id]
-	return &cp, nil
-}
-
-// CreateRecoveryCodes inserts recovery codes.
-func (s *Store) CreateRecoveryCodes(_ context.Context, rows []*RecoveryRow) error {
+// CreateMany implements mfa.RecoveryStore.
+func (m *MFAStore) CreateMany(_ context.Context, rows []*mfa.RecoveryCode) error {
+	s := m.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
 	for _, row := range rows {
-		id := s.alloc()
 		cp := *row
-		cp.ID = id
+		cp.ID = s.alloc()
 		cp.CreateTime = now
-		s.recovery[id] = &cp
+		s.recovery[cp.ID] = &cp
 	}
 	return nil
 }
 
-// InvalidateRecoveryCodes marks unused codes used for a subject.
-func (s *Store) InvalidateRecoveryCodes(_ context.Context, subjectType string, subjectID int64, at time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, row := range s.recovery {
-		if row.SubjectType == subjectType && row.SubjectID == subjectID && row.UsedAt == nil {
-			t := at
-			row.UsedAt = &t
-		}
-	}
-	return nil
-}
-
-// ConsumeRecovery marks a matching unused code as used.
-func (s *Store) ConsumeRecovery(_ context.Context, subjectType string, subjectID int64, codeHash string) (bool, error) {
+// Consume implements mfa.RecoveryStore: marks one matching unused code used.
+func (m *MFAStore) Consume(_ context.Context, subjectType string, subjectID int64, codeHash string) (bool, error) {
+	s := m.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -253,4 +217,19 @@ func (s *Store) ConsumeRecovery(_ context.Context, subjectType string, subjectID
 		}
 	}
 	return false, nil
+}
+
+// InvalidateBySubject implements mfa.RecoveryStore: marks every unused code used.
+func (m *MFAStore) InvalidateBySubject(_ context.Context, subjectType string, subjectID int64) error {
+	s := m.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for _, row := range s.recovery {
+		if row.SubjectType == subjectType && row.SubjectID == subjectID && row.UsedAt == nil {
+			t := now
+			row.UsedAt = &t
+		}
+	}
+	return nil
 }

@@ -56,41 +56,41 @@ func TestMFARoundTrip(t *testing.T) {
 	s := gormstore.NewMFAStore(db)
 	ctx := context.Background()
 
-	if got, err := s.GetMFATOTP(ctx, "member", 7); err != nil || got != nil {
+	if got, err := s.GetBySubject(ctx, "member", 7); err != nil || got != nil {
 		t.Fatalf("missing row: %+v %v", got, err)
 	}
-	id, err := s.UpsertMFATOTP(ctx, &mfa.TOTP{SubjectType: "member", SubjectID: 7, SecretEnc: "enc1"})
+	id, err := s.Upsert(ctx, &mfa.TOTP{SubjectType: "member", SubjectID: 7, SecretEnc: "enc1"})
 	if err != nil || id == 0 {
 		t.Fatal(id, err)
 	}
-	got, err := s.GetMFATOTP(ctx, "member", 7)
+	got, err := s.GetBySubject(ctx, "member", 7)
 	if err != nil || got == nil || got.SecretEnc != "enc1" || got.Enabled {
 		t.Fatalf("%+v %v", got, err)
 	}
-	id2, err := s.UpsertMFATOTP(ctx, &mfa.TOTP{SubjectType: "member", SubjectID: 7, SecretEnc: "enc2", Enabled: true})
+	id2, err := s.Upsert(ctx, &mfa.TOTP{SubjectType: "member", SubjectID: 7, SecretEnc: "enc2", Enabled: true})
 	if err != nil || id2 != id {
 		t.Fatalf("upsert must update in place: %d %d %v", id, id2, err)
 	}
-	if got, _ = s.GetMFATOTP(ctx, "member", 7); got == nil || got.SecretEnc != "enc2" || !got.Enabled {
+	if got, _ = s.GetBySubject(ctx, "member", 7); got == nil || got.SecretEnc != "enc2" || !got.Enabled {
 		t.Fatalf("%+v", got)
 	}
 
-	if err := s.CreateRecoveryCodes(ctx, []*mfa.RecoveryCode{
+	if err := s.CreateMany(ctx, []*mfa.RecoveryCode{
 		{SubjectType: "member", SubjectID: 7, CodeHash: "h1"},
 		{SubjectType: "member", SubjectID: 7, CodeHash: "h2"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.ConsumeRecovery(ctx, "member", 7, "h1"); err != nil || !ok {
+	if ok, err := s.Consume(ctx, "member", 7, "h1"); err != nil || !ok {
 		t.Fatalf("first consume: %v %v", ok, err)
 	}
-	if ok, _ := s.ConsumeRecovery(ctx, "member", 7, "h1"); ok {
+	if ok, _ := s.Consume(ctx, "member", 7, "h1"); ok {
 		t.Fatal("a recovery code was consumed twice")
 	}
-	if err := s.InvalidateRecoveryCodes(ctx, "member", 7, time.Now()); err != nil {
+	if err := s.InvalidateBySubject(ctx, "member", 7); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := s.ConsumeRecovery(ctx, "member", 7, "h2"); ok {
+	if ok, _ := s.Consume(ctx, "member", 7, "h2"); ok {
 		t.Fatal("invalidated code still consumable")
 	}
 }

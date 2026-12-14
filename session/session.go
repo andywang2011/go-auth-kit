@@ -12,11 +12,14 @@ import (
 
 // Data is the opaque session payload stored as JSON.
 type Data struct {
-	SubjectType string         `json:"subject_type"`
-	SubjectID   int64          `json:"subject_id"`
-	FamilyID    string         `json:"family_id,omitempty"`
-	LastActive  time.Time      `json:"last_active"`
-	Profile     map[string]any `json:"profile,omitempty"`
+	SubjectType string    `json:"subject_type"`
+	SubjectID   int64     `json:"subject_id"`
+	FamilyID    string    `json:"family_id,omitempty"`
+	LastActive  time.Time `json:"last_active"`
+	// IssuedAt is when the session was first saved; Policy.AbsoluteTimeout
+	// counts from it. Save fills it.
+	IssuedAt time.Time      `json:"issued_at,omitempty"`
+	Profile  map[string]any `json:"profile,omitempty"`
 }
 
 // Option customizes a Service.
@@ -75,8 +78,20 @@ func (s *Service) Save(ctx context.Context, rawToken string, data Data, ttl time
 	if ttl <= 0 {
 		ttl = s.policy.AccessTTL
 	}
+	now := s.clock.Now()
 	if data.LastActive.IsZero() {
-		data.LastActive = s.clock.Now()
+		data.LastActive = now
+	}
+	if data.IssuedAt.IsZero() {
+		data.IssuedAt = now
+	}
+	if limit := s.policy.AbsoluteTimeout; limit > 0 {
+		// A re-save (Touch, UpdateProfile) never pushes expiry past the cap.
+		left := data.IssuedAt.Add(limit).Sub(now)
+		if left <= 0 {
+			return authkit.NewError(authkit.CodeTokenExpired, "session lifetime exceeded")
+		}
+		ttl = min(ttl, left)
 	}
 	b, err := json.Marshal(data)
 	if err != nil {
@@ -134,11 +149,16 @@ func (s *Service) Get(ctx context.Context, subjectType, rawToken string) (*Data,
 	if err := json.Unmarshal(raw, &data); err != nil {
 		return nil, authkit.WrapError(authkit.CodeInternal, "unmarshal session", err)
 	}
+	now := s.clock.Now()
 	if s.policy.IdleTimeout > 0 {
-		if data.LastActive.IsZero() || s.clock.Now().Sub(data.LastActive) > s.policy.IdleTimeout {
+		if data.LastActive.IsZero() || now.Sub(data.LastActive) > s.policy.IdleTimeout {
 			_ = s.Delete(ctx, subjectType, rawToken)
 			return nil, authkit.NewError(authkit.CodeTokenExpired, "idle timeout")
 		}
+	}
+	if limit := s.policy.AbsoluteTimeout; limit > 0 && !data.IssuedAt.IsZero() && now.Sub(data.IssuedAt) > limit {
+		_ = s.Delete(ctx, subjectType, rawToken)
+		return nil, authkit.NewError(authkit.CodeTokenExpired, "session lifetime exceeded")
 	}
 	return &data, nil
 }

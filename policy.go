@@ -139,9 +139,12 @@ type CaptchaPolicy struct {
 
 // SessionPolicy configures access/refresh tokens and indexes.
 type SessionPolicy struct {
-	AccessTTL                     time.Duration
-	RefreshTTL                    time.Duration
-	IdleTimeout                   time.Duration
+	AccessTTL   time.Duration
+	RefreshTTL  time.Duration
+	IdleTimeout time.Duration
+	// AbsoluteTimeout caps how long one access session lives in total, however
+	// often it is touched (zero: no cap beyond AccessTTL per write).
+	AbsoluteTimeout               time.Duration
 	AccessTokenBytes              int
 	RefreshTokenBytes             int
 	RevokeRefreshOnLogout         bool
@@ -236,6 +239,7 @@ func AdminPolicy() Policy {
 			AccessTTL:                     time.Hour,
 			RefreshTTL:                    12 * time.Hour,
 			IdleTimeout:                   30 * time.Minute,
+			AbsoluteTimeout:               12 * time.Hour,
 			AccessTokenBytes:              50,
 			RefreshTokenBytes:             64,
 			RevokeRefreshOnLogout:         true,
@@ -303,6 +307,7 @@ func MemberPolicy() Policy {
 			AccessTTL:                     time.Hour,
 			RefreshTTL:                    30 * 24 * time.Hour,
 			IdleTimeout:                   0,
+			AbsoluteTimeout:               30 * 24 * time.Hour,
 			AccessTokenBytes:              50,
 			RefreshTokenBytes:             64,
 			RevokeRefreshOnLogout:         true,
@@ -390,7 +395,8 @@ func (p Policy) Validate() error {
 	for name, d := range map[string]time.Duration{
 		"Lockout.LockDuration": p.Lockout.LockDuration, "Session.AccessTTL": p.Session.AccessTTL,
 		"Session.RefreshTTL": p.Session.RefreshTTL, "Session.IdleTimeout": p.Session.IdleTimeout,
-		"MFA.TicketTTL": p.MFA.TicketTTL, "MFA.AttemptWindow": p.MFA.AttemptWindow,
+		"Session.AbsoluteTimeout": p.Session.AbsoluteTimeout,
+		"MFA.TicketTTL":           p.MFA.TicketTTL, "MFA.AttemptWindow": p.MFA.AttemptWindow,
 		"Federated.StateTTL": p.Federated.StateTTL,
 	} {
 		if d < 0 {

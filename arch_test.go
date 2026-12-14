@@ -36,5 +36,10 @@ func TestCorePackagesDoNotImportInfra(t *testing.T) {
 				t.Errorf("%s depends on forbidden %s", pkg, f)
 			}
 		}
+		// Stores implement the ports; a capability package must never link one
+		// (that would ship the in-memory test store in production binaries).
+		if !strings.Contains(pkg, "/store/") && strings.Contains(deps, "github.com/andywang2011/go-auth-kit/store/") {
+			t.Errorf("%s depends on a store implementation", pkg)
+		}
 	}
 }

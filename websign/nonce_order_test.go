@@ -23,7 +23,6 @@ func (c *countingKV) SetNX(ctx context.Context, k string, v []byte, ttl time.Dur
 
 func newOrderVerifier(kv authkit.KV, now time.Time) *websign.Verifier {
 	return websign.New(websign.Config{
-		Enabled:       true,
 		WindowSeconds: 300,
 		Secrets:       map[string][]string{"app1": {"sec"}},
 	}, kv, fixedClock{now}, nil)

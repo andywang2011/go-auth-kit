@@ -16,8 +16,8 @@ import (
 func TestSecretCiphertextIsBoundToItsSubject(t *testing.T) {
 	kv := memstore.NewKV()
 	db := memstore.NewStore()
-	store := mfa.NewMemTotp(db)
-	svc := mfa.New(authkit.AdminPolicy().MFA, store, mfa.NewMemRecovery(db),
+	store := db.MFA()
+	svc := mfa.New(authkit.AdminPolicy().MFA, store, db.MFA(),
 		&mfa.KVTicketStore{KV: kv, Prefix: "t:"}, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "t:")
 	ctx := context.Background()
 	if _, _, err := svc.Setup(ctx, "admin", 1, "victim"); err != nil {
@@ -27,11 +27,11 @@ func TestSecretCiphertextIsBoundToItsSubject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	victim, _ := db.GetMFATOTP(ctx, "admin", 1)
-	attacker, _ := db.GetMFATOTP(ctx, "admin", 2)
+	victim, _ := db.MFA().GetBySubject(ctx, "admin", 1)
+	attacker, _ := db.MFA().GetBySubject(ctx, "admin", 2)
 	moved := *victim
 	moved.SecretEnc = attacker.SecretEnc
-	if _, err := store.Upsert(ctx, (*mfa.TOTP)(&moved)); err != nil {
+	if _, err := store.Upsert(ctx, &moved); err != nil {
 		t.Fatal(err)
 	}
 	code, err := totp.GenerateCode(attackerSecret, time.Now())

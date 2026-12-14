@@ -68,7 +68,7 @@ func TestVerifyTicketNilConsumeDoesNotAuthenticate(t *testing.T) {
 			p := authkit.MemberPolicy().MFA
 			p.TicketConsume = order
 			inner := &mfa.KVTicketStore{KV: kv}
-			svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), emptyConsumeStore{inner}, testCipher(t), mfa.StaticPolicy{}, kv, "authkit:member:")
+			svc := mfa.New(p, db.MFA(), db.MFA(), emptyConsumeStore{inner}, testCipher(t), mfa.StaticPolicy{}, kv, "authkit:member:")
 			ctx := context.Background()
 			_, secret, err := svc.Setup(ctx, "member", 5, "u")
 			if err != nil {

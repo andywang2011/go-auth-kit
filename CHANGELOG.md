@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed (breaking)
 
+- Removed the `authkit.Kit` facade (`Kit`, `New`, `MustNew`, `Deps`): nothing read it and its defaults never reached a service. Build each capability package from its `Policy` section; call `Policy.Validate` at startup. The port interfaces stay.
+- Store dependency direction fixed: `refresh` and `mfa` no longer import `store/memstore` (so production binaries no longer link the test store; `arch_test` now forbids it). `refresh.NewMemStore`, `mfa.NewMemTotp`, `mfa.NewMemRecovery` and the `memstore.*Row` mirror types are gone: use `memstore.NewStore().Refresh()` and `.MFA()`.
+- `gormstore.MFAStore` implements `mfa.TotpStore` and `mfa.RecoveryStore` (methods renamed to `GetBySubject`, `Upsert`, `CreateMany`, `Consume`, `InvalidateBySubject`), so apps need no adapter.
+- `mfa`: a nil `RecoveryStore` switches recovery codes off (`Enable` returns none). Before, the only way was an adapter that dropped writes, and `Enable` then returned codes that were never stored.
+- `websign.Config.Enabled` is replaced by `Disabled`: the zero Config now verifies instead of accepting every request.
 - Default KV key prefixes are neutral: `authkit:` (services), `authkit:admin:` / `authkit:member:` (presets) instead of `pro:admin:` / `pro:web:`. Existing sessions and counters under the old prefix are not seen; set `KeyPrefix` explicitly to keep them.
 - `session.RefreshCookie` defaults are `refresh_token` and `/` (were `admin_refresh` and `/api/admin/auth`).
 - `authkit.Account` loses `PasswordSalt` and `RolesEmpty` (unused demo leftovers).
@@ -25,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `token.Config`, `websign.Config`, `authkit.Account` never print secrets, hashes or contact data (`String`, `GoString`, `LogValue`).
 - `token`: 8 KiB token cap, typed errors (`ErrExpired`, `ErrRevoked`, ...), `Sign` can no longer be handed an `exp` beyond its ttl, memory revocation store is bounded and never keeps a revocation forever.
 - `lockout`: identifiers are lower-cased and trimmed (case rotation no longer resets the budget); long ones are hashed.
+- `mfa.Enable` fails closed when invalidating the previous recovery codes fails (before, the old codes could stay valid next to the new ones).
 - `mfa`: TOTP compared in constant time; tickets and `federated` state/bind tickets are validated before they become KV keys.
 - `refresh`: the access session is minted before the old token is revoked (a failure no longer logs the user out); reuse-handling failures are logged; token length capped; nil session service is an error, not a panic.
 - `password`: `Service.DummyVerify` for unknown accounts; over-long candidates are not hashed.
@@ -34,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mfa.Service.Disable` (wipes the secret and recovery codes) and `RegenerateRecovery`, so apps stop re-implementing them.
+- `SessionPolicy.AbsoluteTimeout` and `session.Data.IssuedAt`: `Touch` can no longer keep an access session alive forever (presets: admin 12h, member 30d).
 - `authkit.DefaultKeyPrefix`, `AdminKeyPrefix`, `MemberKeyPrefix`; `Policy.Validate`.
 - `gormstore`: every store joins the transaction in the context; `RefreshStore.DeleteExpired` and `EventStore.DeleteBefore` for retention.
 

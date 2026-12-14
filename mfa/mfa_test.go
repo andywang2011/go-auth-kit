@@ -35,7 +35,7 @@ func TestSetupEnableVerifyTicket(t *testing.T) {
 	db := memstore.NewStore()
 	p := authkit.AdminPolicy().MFA
 	tickets := &mfa.KVTicketStore{KV: kv, Prefix: "authkit:admin:"}
-	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), tickets, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "authkit:admin:")
+	svc := mfa.New(p, db.MFA(), db.MFA(), tickets, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "authkit:admin:")
 	ctx := context.Background()
 
 	url, secret, err := svc.Setup(ctx, "admin", 1, "alice")
@@ -43,7 +43,7 @@ func TestSetupEnableVerifyTicket(t *testing.T) {
 		t.Fatalf("setup: url=%q secret=%q err=%v", url, secret, err)
 	}
 	// secret_enc must decrypt
-	row, _ := db.GetMFATOTP(ctx, "admin", 1)
+	row, _ := db.MFA().GetBySubject(ctx, "admin", 1)
 	plain, err := testCipher(t).Decrypt(row.SecretEnc, field.Context("auth_mfa_totp.secret", "admin", "1"))
 	if err != nil || string(plain) != secret {
 		t.Fatalf("decrypt: %s err=%v", plain, err)
@@ -86,7 +86,7 @@ func TestSetupEnableVerifyTicket(t *testing.T) {
 	}
 
 	// recovery codes are hashed only
-	ok, _ := db.ConsumeRecovery(ctx, "admin", 1, sha256hex(recovery[0]))
+	ok, _ := db.MFA().Consume(ctx, "admin", 1, sha256hex(recovery[0]))
 	if !ok {
 		t.Fatal("recovery hash stored")
 	}
@@ -115,12 +115,12 @@ func TestEnforceToggle(t *testing.T) {
 	kv := memstore.NewKV()
 	db := memstore.NewStore()
 	p := authkit.MemberPolicy().MFA
-	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv}, testCipher(t), mfa.StaticPolicy{EnforceAlways: false}, kv, "authkit:member:")
+	svc := mfa.New(p, db.MFA(), db.MFA(), &mfa.KVTicketStore{KV: kv}, testCipher(t), mfa.StaticPolicy{EnforceAlways: false}, kv, "authkit:member:")
 	need, err := svc.NeedsSetup(context.Background(), "member", 1)
 	if err != nil || need {
 		t.Fatalf("member default no enforce: %v %v", need, err)
 	}
-	svc2 := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv}, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "authkit:member:")
+	svc2 := mfa.New(p, db.MFA(), db.MFA(), &mfa.KVTicketStore{KV: kv}, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "authkit:member:")
 	need, err = svc2.NeedsSetup(context.Background(), "member", 1)
 	if err != nil || !need {
 		t.Fatalf("enforce on: %v %v", need, err)
@@ -130,7 +130,7 @@ func TestEnforceToggle(t *testing.T) {
 func TestVerifyFailsClosedWithoutKV(t *testing.T) {
 	db := memstore.NewStore()
 	p := authkit.AdminPolicy().MFA
-	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), nil, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, nil, "authkit:admin:")
+	svc := mfa.New(p, db.MFA(), db.MFA(), nil, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, nil, "authkit:admin:")
 	ctx := context.Background()
 
 	_, secret, err := svc.Setup(ctx, "admin", 99, "nokv")
@@ -154,7 +154,7 @@ func TestVerifyRejectsSameStepTOTPReuse(t *testing.T) {
 	kv := memstore.NewKV()
 	db := memstore.NewStore()
 	p := authkit.AdminPolicy().MFA
-	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), &mfa.KVTicketStore{KV: kv, Prefix: "authkit:admin:"}, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "authkit:admin:")
+	svc := mfa.New(p, db.MFA(), db.MFA(), &mfa.KVTicketStore{KV: kv, Prefix: "authkit:admin:"}, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "authkit:admin:")
 	ctx := context.Background()
 
 	_, secret, err := svc.Setup(ctx, "admin", 2, "bob")
@@ -188,7 +188,7 @@ func TestVerifyTicketBurnsAfterMaxFailures(t *testing.T) {
 	p := authkit.AdminPolicy().MFA
 	p.TicketMaxFails = 3
 	tickets := &mfa.KVTicketStore{KV: kv, Prefix: "authkit:admin:"}
-	svc := mfa.New(p, mfa.NewMemTotp(db), mfa.NewMemRecovery(db), tickets, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "authkit:admin:")
+	svc := mfa.New(p, db.MFA(), db.MFA(), tickets, testCipher(t), mfa.StaticPolicy{EnforceAlways: true}, kv, "authkit:admin:")
 	ctx := context.Background()
 
 	_, secret, err := svc.Setup(ctx, "admin", 3, "carol")

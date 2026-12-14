@@ -20,7 +20,9 @@ go doc ./token
 ## 设计约束
 
 - 领域类型（`refresh.Token`、`mfa.TOTP`/`mfa.RecoveryCode`、`federated.Identity`）不带 gorm/json tag；gorm 行类型只在 `store/gormstore/internal/model`，经映射转换；表名/列名稳定，新增列通过 `store/gormstore/migrations`（`migrations.FS` 可直接给迁移工具）追加。
-- 存储通过接口注入（memstore / redisstore / gormstore）；库不读 env、无 Fatal、无单例。
+- 没有中心对象：各能力包（password / lockout / session / refresh / mfa / websign / federated / token）按 `Policy` 对应小节独立构造；启动时调 `Policy.Validate`。
+- 存储通过接口注入（memstore / redisstore / gormstore）；能力包**不得 import 任何 store**（`arch_test.go` 强制），store 反向实现接口。库不读 env、无 Fatal、无单例。
+- 安全默认：零值配置必须是安全的（如 `websign.Config{}` 会验签；关闭用 `Disabled`）。
 - 密码、令牌、TOTP 密钥不进日志与错误信息。
 
 ## 改库规则

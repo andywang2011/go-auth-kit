@@ -25,7 +25,7 @@ func newSvc(t *testing.T, policy authkit.SessionPolicy, check refresh.SubjectChe
 	db := memstore.NewStore()
 	policy.ReuseDetection = true
 	sess := session.New(kv, policy, nil, nil)
-	svc := refresh.New(refresh.NewMemStore(db), sess, policy, nil, nil, check)
+	svc := refresh.New(db.Refresh(), sess, policy, nil, nil, check)
 	return svc, db, kv
 }
 
@@ -72,10 +72,10 @@ func TestExpired(t *testing.T) {
 	db := memstore.NewStore()
 	p := authkit.MemberPolicy().Session
 	sess := session.New(kv, p, nil, nil)
-	svc := refresh.New(refresh.NewMemStore(db), sess, p, nil, nil, nil)
+	svc := refresh.New(db.Refresh(), sess, p, nil, nil, nil)
 	ctx := context.Background()
 	raw := "expired-refresh-token-01234567890123456789012345678901"
-	_, err := db.CreateRefresh(ctx, &memstore.RefreshRow{
+	_, err := db.Refresh().Create(ctx, &refresh.Token{
 		TokenHash:   session.HashToken(raw),
 		FamilyID:    "fam1",
 		SubjectType: "member",
@@ -138,7 +138,7 @@ func TestLogoutRevokesRefresh(t *testing.T) {
 	if err := svc.Logout(ctx, "admin", pair.AccessToken, 5); err != nil {
 		t.Fatal(err)
 	}
-	row, _ := db.GetRefreshByHash(ctx, session.HashToken(pair.RefreshToken))
+	row, _ := db.Refresh().GetByHash(ctx, session.HashToken(pair.RefreshToken))
 	if row == nil || row.RevokedAt == nil {
 		t.Fatal("refresh should be revoked on logout")
 	}
@@ -161,8 +161,8 @@ func TestMemberLogoutRevokesOnlyCurrentFamily(t *testing.T) {
 	if err := svc.Logout(ctx, "member", first.AccessToken, 15); err != nil {
 		t.Fatal(err)
 	}
-	firstRow, _ := db.GetRefreshByHash(ctx, session.HashToken(first.RefreshToken))
-	secondRow, _ := db.GetRefreshByHash(ctx, session.HashToken(second.RefreshToken))
+	firstRow, _ := db.Refresh().GetByHash(ctx, session.HashToken(first.RefreshToken))
+	secondRow, _ := db.Refresh().GetByHash(ctx, session.HashToken(second.RefreshToken))
 	if firstRow == nil || firstRow.RevokedAt == nil {
 		t.Fatal("current family should be revoked")
 	}
@@ -191,8 +191,8 @@ func TestLogoutAllRevokesEveryFamily(t *testing.T) {
 	if err := svc.LogoutAll(ctx, "member", 16); err != nil {
 		t.Fatal(err)
 	}
-	firstRow, _ := db.GetRefreshByHash(ctx, session.HashToken(first.RefreshToken))
-	secondRow, _ := db.GetRefreshByHash(ctx, session.HashToken(second.RefreshToken))
+	firstRow, _ := db.Refresh().GetByHash(ctx, session.HashToken(first.RefreshToken))
+	secondRow, _ := db.Refresh().GetByHash(ctx, session.HashToken(second.RefreshToken))
 	if firstRow == nil || firstRow.RevokedAt == nil || secondRow == nil || secondRow.RevokedAt == nil {
 		t.Fatal("all refresh tokens should be revoked")
 	}
@@ -217,7 +217,7 @@ func TestRevokeAllAccessFailureStillRevokesRefresh(t *testing.T) {
 	kv := &delFailKV{KV: memstore.NewKV()}
 	db := memstore.NewStore()
 	sess := session.New(kv, policy, nil, nil)
-	svc := refresh.New(refresh.NewMemStore(db), sess, policy, nil, nil, nil)
+	svc := refresh.New(db.Refresh(), sess, policy, nil, nil, nil)
 	ctx := context.Background()
 	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 3}, true, "d", "ip", "ua")
 	if err != nil {
@@ -258,7 +258,7 @@ func TestLogoutSessionRevokesRefreshWhenAccessExpiredByIdle(t *testing.T) {
 	kv := memstore.NewKV()
 	db := memstore.NewStore()
 	sess := session.New(kv, policy, clock, nil)
-	svc := refresh.New(refresh.NewMemStore(db), sess, policy, clock, nil, nil)
+	svc := refresh.New(db.Refresh(), sess, policy, clock, nil, nil)
 	ctx := context.Background()
 
 	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 4, LastActive: clock.t}, true, "d", "ip", "ua")
@@ -292,7 +292,7 @@ func TestLogoutSessionAccessOnlyAfterIdleTimeoutRevokesRefresh(t *testing.T) {
 	kv := memstore.NewKV()
 	db := memstore.NewStore()
 	sess := session.New(kv, policy, clock, nil)
-	svc := refresh.New(refresh.NewMemStore(db), sess, policy, clock, nil, nil)
+	svc := refresh.New(db.Refresh(), sess, policy, clock, nil, nil)
 	ctx := context.Background()
 
 	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 5, LastActive: clock.t}, true, "d", "ip", "ua")
@@ -316,7 +316,7 @@ func TestLogoutAccessOnlyAfterIdleTimeoutRevokesRefresh(t *testing.T) {
 	policy.LogoutScope = authkit.LogoutAll
 	clock := &testClock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	sess := session.New(memstore.NewKV(), policy, clock, nil)
-	svc := refresh.New(refresh.NewMemStore(memstore.NewStore()), sess, policy, clock, nil, nil)
+	svc := refresh.New(memstore.NewStore().Refresh(), sess, policy, clock, nil, nil)
 	ctx := context.Background()
 
 	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 6, LastActive: clock.t}, true, "d", "ip", "ua")
@@ -369,7 +369,7 @@ func TestLogoutDoesNotReportSuccessWhenAccessLookupFails(t *testing.T) {
 	policy := authkit.AdminPolicy().Session
 	kv := &getFailKV{KV: memstore.NewKV()}
 	sess := session.New(kv, policy, nil, nil)
-	svc := refresh.New(refresh.NewMemStore(memstore.NewStore()), sess, policy, nil, nil, nil)
+	svc := refresh.New(memstore.NewStore().Refresh(), sess, policy, nil, nil, nil)
 	ctx := context.Background()
 	pair, err := svc.Issue(ctx, session.Data{SubjectType: "admin", SubjectID: 2}, true, "d", "ip", "ua")
 	if err != nil {
