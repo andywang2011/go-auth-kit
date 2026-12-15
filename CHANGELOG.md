@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-15
+
+Requires go-crypto v0.6.1. Store modules: `store/gormstore/v0.3.1`, `store/redisstore/v0.1.1` (released right after, requiring go-auth-kit v0.6.1).
+
 ### Changed
 
 - `github.com/golang-jwt/jwt/v5` v5.3.1 → v5.4.0; `golang.org/x/crypto` v0.58.0 → v0.61.0 (clears GO-2026-5932 from the module graph; the vulnerable code was not reachable). `store/redisstore`: `redis/go-redis/v9` v9.24.1 (tests: `miniredis` v2.41.0). `store/gormstore`: indirect `x/crypto` v0.61.0 (tests: `go-sqlite3` v1.14.55).
