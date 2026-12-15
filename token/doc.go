@@ -8,6 +8,4 @@
 //   - Every token expires: Sign needs a positive ttl and Parse requires "exp".
 //   - Optional jti issuance and RevocationStore for denylist checks; a store
 //     makes "jti" mandatory.
-//
-// Prefer this package over the deprecated github.com/andywang2011/go-jwt module.
 package token

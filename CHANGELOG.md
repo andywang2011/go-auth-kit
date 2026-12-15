@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `github.com/golang-jwt/jwt/v5` v5.3.1 → v5.4.0; `golang.org/x/crypto` v0.58.0 → v0.61.0 (clears GO-2026-5932 from the module graph; the vulnerable code was not reachable). `store/redisstore`: `redis/go-redis/v9` v9.24.1 (tests: `miniredis` v2.41.0). `store/gormstore`: indirect `x/crypto` v0.61.0 (tests: `go-sqlite3` v1.14.55).
+- `token` package doc no longer refers to the removed `go-jwt` module.
+
 ## [0.6.0] - 2026-12-14
 
 ### Changed (breaking)
@@ -183,7 +188,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `websign.ValidateConfig` forbids `OnRedisError=allow` and `AllowLegacy` outside `development` (fail-closed replay protection).
 - MFA TOTP verify fails closed when `kv == nil` (replay protection requires KV; no silent skip).
-
 
 ## [0.2.0] - 2026-11-29
 
