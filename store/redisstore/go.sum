@@ -1,9 +1,9 @@
 github.com/alicebob/miniredis/v2 v2.41.0 h1:LnpAh9DPc7EVkpykUnub2L+yPnZF1INHaNvdCMJSmqI=
 github.com/alicebob/miniredis/v2 v2.41.0/go.mod h1:TcL7YfarKPGDAthEtl5NBeHZfeUQj6OXMm/+iu5cLMM=
-github.com/andywang2011/go-auth-kit v0.6.0 h1:AmpLl2y05zStC5bqspnZx71939z6s8ztgdkXe5oARGw=
-github.com/andywang2011/go-auth-kit v0.6.0/go.mod h1:Of9xU6XCwPzgOsjBOVr06Dyc9JXpv97jtYd2c8N+CNE=
-github.com/andywang2011/go-crypto v0.6.0 h1:aqi3bRB7GrW8nW2wM6kEFFOj1EjiCprpd2aGDjD3mXQ=
-github.com/andywang2011/go-crypto v0.6.0/go.mod h1:jjFxYUHyldD064CyMRws6i1Xg+76iRVTOcrJjmj4Cz4=
+github.com/andywang2011/go-auth-kit v0.6.1 h1:HW7EsgXyzY65RcvbWDZ4EkM/6SRVD+9Ety4LygwXa7c=
+github.com/andywang2011/go-auth-kit v0.6.1/go.mod h1:rgni1FgMP7NlNi0D6IScYF/IOV1x4vmc915o5IQNxtg=
+github.com/andywang2011/go-crypto v0.6.1 h1:1NgQph8HitUpMTDx5SRjWSev+KiloEeugo4/SBFgjWo=
+github.com/andywang2011/go-crypto v0.6.1/go.mod h1:W92+Q4aTFgEVx70IXpQA7NJ1ed6UtP+fpI5mt6s0ovw=
 github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc/go.mod h1:paBWMcWSl3LHKBqUq+rly7CNSldXjb2rDl3JlRe0mD8=
 github.com/boombuler/barcode v1.1.1 h1:L7a025eARYfC7mcb3RblJnqeyWsYBuOEMWP3CauuqkA=
 github.com/boombuler/barcode v1.1.1/go.mod h1:paBWMcWSl3LHKBqUq+rly7CNSldXjb2rDl3JlRe0mD8=
