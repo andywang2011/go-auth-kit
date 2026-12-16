@@ -42,6 +42,7 @@ type Error struct {
 	Cause   error
 }
 
+// Error returns "code: message", or the bare code when Message is empty.
 func (e *Error) Error() string {
 	if e == nil {
 		return ""
@@ -52,6 +53,7 @@ func (e *Error) Error() string {
 	return string(e.Code)
 }
 
+// Unwrap returns Cause so errors.Is and errors.As reach the underlying error.
 func (e *Error) Unwrap() error { return e.Cause }
 
 // Is reports whether target is an *Error with the same Code.
