@@ -1,10 +1,10 @@
 # go-auth-kit AI development context
 
 > Single source of truth. `AGENTS.md` is a symlink to this file.
-> These files live in the upstream monorepo and are not published with this
-> repository: the repository-wide rules (monorepo root `AGENTS.md`), the library
-> authoring and release standard (`docs/GO_LIBS.md`), and the module index
-> (`GO_MODULES.md`).
+> This repository is self-contained: every rule that binds a change to it is in
+> this file, in [CONTRIBUTING.md](CONTRIBUTING.md) and in [doc.go](doc.go). The
+> monorepo this library is developed in holds a wider authoring standard and a
+> module index, but neither is published here and nothing here depends on them.
 
 ## Scope
 
@@ -38,4 +38,4 @@ go doc ./token
 
 ## Document index
 
-[doc.go](doc.go) · [README.md](README.md) · [CHANGELOG.md](CHANGELOG.md) · example_test.go · `docs/GO_LIBS.md`
+[doc.go](doc.go) · [README.md](README.md) · [CHANGELOG.md](CHANGELOG.md) · example_test.go · [CONTRIBUTING.md](CONTRIBUTING.md)

@@ -6,7 +6,7 @@ globs:
 
 # go-auth-kit
 
-Source of truth: [CLAUDE.md](../../CLAUDE.md). General standard: `docs/GO_LIBS.md`.
+Source of truth: [CLAUDE.md](../../CLAUDE.md). Contributor rules: [CONTRIBUTING.md](../../CONTRIBUTING.md).
 
 - The root module does not depend on gorm, gin or go-app-kit; the GORM implementation lives only in `store/gormstore`.
 - Security semantics must not be weakened. Keys and tokens never reach a log.
