@@ -34,6 +34,7 @@ go doc ./token
 
 - A change to validation semantics, a table column, a store interface or a domain type is breaking → CHANGELOG plus a major version. A behaviour change → CHANGELOG, then ask the maintainer to tag.
 - The three modules are tagged separately (`vX.Y.Z`, `store/gormstore/vX.Y.Z`, `store/redisstore/vX.Y.Z`). Tag the root module first, then raise the nested modules' requirement to it. Do not touch the application side's `go.mod` and do not add a `replace`.
+- `examples/` is a separate module with a `replace` onto this checkout, and CI builds and vets it. A change to the API used by `examples/login` must update that program in the same commit, or CI fails. Verify with `cd examples && go vet ./... && go run ./login`.
 
 ## Document index
 

@@ -3,6 +3,7 @@
 Authentication domain kit: password policy, lockout, captcha, sessions, MFA, request signing (`reqsign`), one-time federated-login state, and JWT (`token`).
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/andywang2011/go-auth-kit.svg)](https://pkg.go.dev/github.com/andywang2011/go-auth-kit)
+[![test](https://github.com/andywang2011/go-auth-kit/actions/workflows/test.yml/badge.svg)](https://github.com/andywang2011/go-auth-kit/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ## Install
@@ -68,20 +69,17 @@ func main() {
 
 ## Examples
 
-Each capability is its own package and takes the matching section of one
-`authkit.Policy` (`AdminPolicy` / `MemberPolicy` are presets; call
-`Policy.Validate` once at startup). Storage is injected through ports:
-`authkit.KV` (`store/redisstore`, `store/memstore`), `refresh.Store` and the
-`mfa` stores (`store/gormstore`, `store/memstore`). Account tables, identity
-linking and identity-provider calls stay in the application (go-oidc covers the
-provider side). See `example_test.go` and the package docs.
+Each directory under [`examples/`](examples) is a standalone program:
 
-Modules:
+| Example | What it shows |
+|---|---|
+| [`login/`](examples/login) | a password login wired in the required order: lockout gating, constant-time dummy verify for an unknown account, then a JWT |
 
-- Root module `github.com/andywang2011/go-auth-kit`: no GORM, gin or go-app-kit in its dependency graph.
-- `store/gormstore` (`github.com/andywang2011/go-auth-kit/store/gormstore`): the GORM implementation of the stores and the append-only `migrations/*.sql`. Import it only if you persist with GORM.
-- `store/redisstore` (`github.com/andywang2011/go-auth-kit/store/redisstore`): `authkit.KV` over go-redis/v9 (Redis >= 6.2).
-- `store/memstore` (root module): in-memory stores for tests and single-process tools.
+```bash
+cd examples && go run ./login
+```
+
+`example_test.go` additionally carries the compiled examples that render on pkg.go.dev.
 
 ## License
 

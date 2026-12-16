@@ -35,6 +35,11 @@ jobs:
       - name: Test with race
         working-directory: ${{ matrix.module }}
         run: go test -race -count=1 -cover ./...
+      - name: Examples build and vet
+        working-directory: examples
+        run: |
+          go vet ./...
+          go build -o /dev/null ./...
       - name: staticcheck
         uses: dominikh/staticcheck-action@v1.3.1
         with:
