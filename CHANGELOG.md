@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-16
+
 ### Documentation
 
 - Added runnable `Example*` coverage for signing-key rotation (`VerifyKeys` keeps tokens issued under the previous `kid` valid, and dropping it refuses them again), for revocation making logout real, and for `reqsign`'s `CanonicalV2` / `SignV2`, whose exact byte layout a client in another language has to reproduce.
