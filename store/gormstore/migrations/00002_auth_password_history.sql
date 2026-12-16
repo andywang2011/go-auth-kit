@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS `auth_password_history`
     `create_time`  timestamp                                                    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`) USING BTREE,
     KEY `idx_auth_password_history_subject` (`subject_type`, `subject_id`) USING BTREE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='password history / 密码历史';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='password history';
 
 -- +goose Down
 DROP TABLE IF EXISTS `auth_password_history`;

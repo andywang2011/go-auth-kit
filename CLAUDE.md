@@ -1,13 +1,16 @@
-# go-auth-kit AI 开发上下文
+# go-auth-kit AI development context
 
-> 单一事实源（中文）。`AGENTS.md` 是指向本文件的符号链接。
-> 下列文件在上游 monorepo 里，不随本仓库发布：仓库总规则（monorepo 根 `AGENTS.md`）、建库/发布规范（`docs/GO_LIBS.md`）、职责索引（`GO_MODULES.md`）。
+> Single source of truth. `AGENTS.md` is a symlink to this file.
+> These files live in the upstream monorepo and are not published with this
+> repository: the repository-wide rules (monorepo root `AGENTS.md`), the library
+> authoring and release standard (`docs/GO_LIBS.md`), and the module index
+> (`GO_MODULES.md`).
 
-## 定位
+## Scope
 
-- 根 module `github.com/andywang2011/go-auth-kit`：认证领域积木（JWT token、密码策略、锁定、验证码、会话、刷新令牌、TOTP MFA、联合登录 state 存储、reqsign（请求签名）），**不依赖 gorm / gin / go-app-kit**（`arch_test.go` 强制）。
-- 嵌套 module `store/gormstore`（GORM 实现 + `migrations/*.sql`）与 `store/redisstore`（go-redis 的 `authkit.KV`）：用到才引入，根 module 因此不带 gorm / sqlite / go-redis。
-- 根 module 只依赖 go-crypto、jwt、otp（`arch_test.go` 禁止 go-oidc / go-httplib / go-logging 回流）。账号表、身份绑定、调用 IdP 属于应用（IdP 用 go-oidc）。消费方：demo-admin-api / demo-app-api。
+- Root module `github.com/andywang2011/go-auth-kit`: building blocks for the authentication domain — JWT tokens, password policy, lockout, captcha, sessions, refresh tokens, TOTP MFA, federated-login state storage, and `reqsign` (request signing). It **does not depend on gorm, gin or go-app-kit**, and `arch_test.go` enforces that.
+- Nested modules `store/gormstore` (the GORM implementation plus `migrations/*.sql`) and `store/redisstore` (the go-redis `authkit.KV`): pull one in only when it is needed, which is why the root module carries no gorm, sqlite or go-redis.
+- The root module depends only on go-crypto, jwt and otp; `arch_test.go` forbids go-oidc, go-httplib and go-logging from flowing back in. Account tables, identity binding and calling an IdP belong to the application (use go-oidc for the IdP). Consumers: demo-admin-api and demo-app-api.
 
 ## Commands
 
@@ -18,20 +21,20 @@ go build ./... && go test -race ./...
 go doc ./token
 ```
 
-## 设计约束
+## Design constraints
 
-- 按能力分子包（password / lockout / captcha / session / refresh / mfa / reqsign / federated / token），根包只放端口（deps.go）、错误码（errors.go）、策略类型与校验（policy.go）、预设（presets.go）。
-- 领域类型（`refresh.Token`、`mfa.TOTP`/`mfa.RecoveryCode`）不带 gorm/json tag；gorm 行类型只在 `store/gormstore/internal/model`，经映射转换；表名/列名稳定，新增列通过 `store/gormstore/migrations`（`migrations.FS` 可直接给迁移工具）追加。
-- 没有中心对象：各能力包按 `Policy` 对应小节独立构造；启动时调 `Policy.Validate`。
-- 存储通过接口注入（memstore / redisstore / gormstore）；能力包**不得 import 任何 store**（`arch_test.go` 强制），store 反向实现接口。库不读 env、无 Fatal、无单例。
-- 安全默认：零值配置必须是安全的（如 `reqsign.Config{}` 会验签；关闭用 `Disabled`）。
-- 密码、令牌、TOTP 密钥不进日志与错误信息。
+- Subpackages are split by capability (`password`, `lockout`, `captcha`, `session`, `refresh`, `mfa`, `reqsign`, `federated`, `token`). The root package holds only the ports (`deps.go`), the error codes (`errors.go`), the policy types and their validation (`policy.go`), and the presets (`presets.go`).
+- Domain types (`refresh.Token`, `mfa.TOTP`, `mfa.RecoveryCode`) carry no gorm or json tags. GORM row types live only in `store/gormstore/internal/model` and are converted by mapping. Table and column names are stable; a new column is added through `store/gormstore/migrations`, whose `migrations.FS` can be handed straight to a migration tool.
+- There is no central object: each capability package is constructed independently from its own section of `Policy`. Call `Policy.Validate` at startup.
+- Storage is injected through interfaces (memstore, redisstore, gormstore). A capability package **must not import any store** — `arch_test.go` enforces this — and the stores implement the interfaces in the other direction. The library reads no environment, never calls Fatal, and has no singletons.
+- Secure by default: a zero-value config must be safe. For example `reqsign.Config{}` verifies signatures; turning that off takes an explicit `Disabled`.
+- Passwords, tokens and TOTP secrets never reach a log or an error message.
 
-## 改库规则
+## Rules for changing this library
 
-- 校验语义、表列、store 接口与领域类型变更 = 破坏性 → CHANGELOG + major；行为变更 → CHANGELOG + 提醒人打 tag。
-- 三个 module 分开打 tag（`vX.Y.Z` / `store/gormstore/vX.Y.Z` / `store/redisstore/vX.Y.Z`），先打根 module，再把子 module 的 require 升到它；不碰应用侧 go.mod、不加 replace。
+- A change to validation semantics, a table column, a store interface or a domain type is breaking → CHANGELOG plus a major version. A behaviour change → CHANGELOG, then ask the maintainer to tag.
+- The three modules are tagged separately (`vX.Y.Z`, `store/gormstore/vX.Y.Z`, `store/redisstore/vX.Y.Z`). Tag the root module first, then raise the nested modules' requirement to it. Do not touch the application side's `go.mod` and do not add a `replace`.
 
-## 文档索引
+## Document index
 
 [doc.go](doc.go) · [README.md](README.md) · [CHANGELOG.md](CHANGELOG.md) · example_test.go · `docs/GO_LIBS.md`

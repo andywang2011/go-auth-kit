@@ -6,19 +6,20 @@ description: >-
   go-auth-kit itself or an auth defect traces back to it. Not for demo-* business code that merely uses it.
 ---
 
-# go-auth-kit 库开发
+# Working on the go-auth-kit library
 
-事实以 [CLAUDE.md](../../../CLAUDE.md) 为单一事实源；通用规范见 `docs/GO_LIBS.md`。
+[CLAUDE.md](../../../CLAUDE.md) is the single source of truth; the general
+standard is `docs/GO_LIBS.md`.
 
 ## Hard rules
 
-- 根 module 不得 import gorm、gin、go-app-kit（`arch_test.go`）。
-- 安全语义（锁定、重放、令牌轮换、nonce）弱化即漏洞；密钥不进日志/错误。
-- 行为变更写 CHANGELOG 并提醒人打 tag；不碰应用侧 go.mod。
+- The root module must not import gorm, gin or go-app-kit (`arch_test.go`).
+- Weakening a security semantic — lockout, replay protection, token rotation, nonce handling — is a vulnerability. Keys never reach a log or an error.
+- Record a behaviour change in the CHANGELOG and ask the maintainer to tag; do not touch the application side's `go.mod`.
 
-## 流程
+## Procedure
 
-1. 读 doc.go + `go doc ./<sub>`。
-2. 实现 + 测试（memstore/miniredis/sqlite）。
-3. 同步 doc.go / example_test.go / CHANGELOG.md。
-4. `go build ./... && go test -race ./...`，再测 `store/gormstore`。
+1. Read `doc.go` and `go doc ./<subpackage>`.
+2. Implement, with tests against memstore, miniredis and sqlite.
+3. Keep `doc.go`, `example_test.go` and `CHANGELOG.md` in step.
+4. Run `go build ./... && go test -race ./...`, then the same inside `store/gormstore`.
